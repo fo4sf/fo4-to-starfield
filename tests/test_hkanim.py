@@ -311,6 +311,78 @@ class DecodeTests(unittest.TestCase):
             self.assertAlmostEqual(got, exp)
 
 
+def build_lossless(codes_t=None, codes_r=None, codes_s=None, dyn_t=None, dyn_r=None, nf=3, extra_class=None):
+    """A made-up hkaLosslessCompressedAnimation (layout of decode_lossless) with 2 tracks and 3 frames:
+      track 0: x dynamic (component 0), y static (index 1), z default; rotation dynamic (track 0); scale x static
+      track 1: x dynamic (component 1), y z default; rotation static (index 0); scale default
+    Dynamic values are frame-major. extra_class adds an empty object of that class name (to test refusals)."""
+    pb = PackBuilder()
+    q_r = [norm((0.0, 0.0, math.sin(math.radians(5 * f)), math.cos(math.radians(5 * f)))) for f in range(nf)]
+    q_static = norm((0.3, 0.0, 0.0, 0.95))
+    codes_t = codes_t or [(0 << 2 | 2, 1 << 2 | 1, 0, 0), (1 << 2 | 2, 0, 0, 0)]
+    codes_r = codes_r or [0 << 2 | 2, 0 << 2 | 1]
+    codes_s = codes_s or [(0 << 2 | 1, 0, 0, 0), (0, 0, 0, 0)]
+    dyn_t = dyn_t if dyn_t is not None else [v for f in range(nf) for v in (10.0 + f, -20.0 - f)]
+    dyn_r = dyn_r if dyn_r is not None else q_r
+    a = pb.obj("hkaLosslessCompressedAnimation", 224)
+    pb.put(a + 16, "<ifii", 0, (nf - 1) / 30.0, 2, 0)
+    pb.array(a + 56, struct.pack(f"<{len(dyn_t)}f", *dyn_t), len(dyn_t))
+    pb.array(a + 72, struct.pack("<2f", 99.0, 7.5), 2)
+    pb.array(a + 88, b"".join(struct.pack("<4h", *c) for c in codes_t), len(codes_t))
+    pb.array(a + 104, b"".join(struct.pack("<4f", *q) for q in dyn_r), len(dyn_r))
+    pb.array(a + 120, struct.pack("<4f", *q_static), 1)
+    pb.array(a + 136, struct.pack(f"<{len(codes_r)}h", *codes_r), len(codes_r))
+    pb.array(a + 168, struct.pack("<f", 2.0), 1)
+    pb.array(a + 184, b"".join(struct.pack("<4h", *c) for c in codes_s), len(codes_s))
+    pb.put(a + 216, "<i", nf)
+    b = pb.obj("hkaAnimationBinding", 88)
+    pb.ptr(b + 24, a)
+    pb.array(b + 32, struct.pack("<2h", 0, 1), 2)
+    if extra_class:
+        pb.obj(extra_class, 64)
+    return pb.build(16), dict(q_r=q_r, q_static=q_static)
+
+
+class LosslessTests(unittest.TestCase):
+    def test_lossless_decodes_frame_major(self):
+        blob, q = build_lossless()
+        h = hkanim.load(blob)
+        self.assertEqual(len(h.animations), 1)
+        a = h.animations[0]
+        self.assertEqual((a.num_frames, a.num_transform_tracks), (3, 2))
+        self.assertAlmostEqual(a.fps, 30.0, places=4)
+        for f in range(3):
+            t0, r0, s0 = a.tracks[0][f]
+            t1, r1, s1 = a.tracks[1][f]
+            self.assertEqual(t0, (10.0 + f, 7.5, 0.0))          # dynamic x (frame-major), static y = index 1, default z
+            self.assertEqual(t1, (-20.0 - f, 0.0, 0.0))
+            self.assertLess(hkanim.quat_angle(r0, q["q_r"][f]), 1e-6)
+            self.assertLess(hkanim.quat_angle(r1, q["q_static"]), 1e-6)
+            self.assertEqual(s0, (2.0, 1.0, 1.0))
+            self.assertEqual(s1, (1.0, 1.0, 1.0))
+        self.assertEqual(a.stats["forms"]["lossless_dynamic_translation_components"], 2)
+        self.assertEqual(a.stats["forms"]["lossless_dynamic_rotation_tracks"], 1)
+        self.assertEqual(h.bindings[0].transform_track_to_bone, [0, 1])
+
+    def test_bad_lossless_tables_raise(self):
+        cases = [dict(codes_r=[0 << 2 | 3, 0]),                          # unmeasured code type 3
+                 dict(dyn_t=[1.0, 2.0]),                                 # dynamic size != components x frames
+                 dict(codes_t=[(5 << 2 | 1, 0, 0, 0), (0, 0, 0, 0)],     # static index past the array
+                      dyn_t=[])]
+        for kw in cases:
+            blob, _ = build_lossless(**kw)
+            with self.assertRaises(hkanim.HkAnimError, msg=kw):
+                hkanim.load(blob)
+
+    def test_unknown_animation_class_is_refused_not_dropped(self):
+        blob, _ = build_lossless(extra_class="hkaPredictiveCompressedAnimation")
+        with self.assertRaises(hkanim.HkAnimError):
+            hkanim.load(blob)
+        blob, _ = build_lossless(extra_class="hkaSomeNewAnimation")
+        with self.assertRaises(hkanim.HkAnimError):
+            hkanim.load(blob)
+
+
 @unittest.skipUnless(os.path.exists(FO4_ANIMS), "Fallout 4 archives not installed")
 class RealFilesTests(unittest.TestCase):
     @classmethod
@@ -342,6 +414,15 @@ class RealFilesTests(unittest.TestCase):
         rep = hkanim.clip_report(h.animations[0], h.bindings[0], sk)
         self.assertEqual(rep["blend_hint"], "ADDITIVE")
         self.assertEqual(rep["still_off_reference"], [])
+
+    def test_first_person_pipboy_idle_lossless_joins_the_raise(self):
+        base = "meshes\\actors\\character\\_1stperson\\animations\\pipboy\\"
+        idle = hkanim.load(self.arc.read(base + "pipboyidle.hkx")).animations[0]
+        up = hkanim.load(self.arc.read(base + "pipboyup.hkx")).animations[0]
+        self.assertEqual((idle.num_frames, idle.num_transform_tracks), (1201, 94))
+        self.assertEqual(idle.stats["compression"], "lossless")
+        worst = max(hkanim.quat_angle(up.tracks[t][-1][1], idle.tracks[t][0][1]) for t in range(94))
+        self.assertLess(math.degrees(worst), 0.2)            # the raise ends on the idle's first frame
 
     def test_deathclaw_clip_decodes(self):
         h = hkanim.load(self.arc.read("meshes\\actors\\deathclaw\\animations\\deathclaw_walkforward.hkx"))

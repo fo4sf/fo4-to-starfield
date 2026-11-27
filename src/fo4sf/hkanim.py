@@ -4,6 +4,8 @@ Reads, from a standalone .hkx packfile (or any blob `hkpackfile.Packfile` accept
   hkaSkeleton                     bone names, parent indices, lock-translation flags, reference pose (t, q, s)
   hkaAnimationBinding             transformTrackToBoneIndices, floatTrackToFloatSlotIndices, blend hint
   hkaSplineCompressedAnimation    decoded to per-frame local transforms per track
+  hkaLosslessCompressedAnimation  decoded likewise (layout measured on Fallout 4's pipboyIdle.hkx; see decode_lossless)
+  (any other hka*Animation class raises HkAnimError instead of being skipped)
   hkaDefaultAnimatedReferenceFrame  extracted (root) motion samples
   hkaAnnotationTrack              per-track annotation events (time, text)
 
@@ -511,6 +513,107 @@ def decode_spline(p: Packfile, o: int) -> Animation:
 
 
 # --------------------------------------------------------------------------------------------------------------------
+# lossless-compressed animation (measured 27 Nov 2026 on Fallout 4's first-person pipboyIdle.hkx)
+# --------------------------------------------------------------------------------------------------------------------
+# hkaLosslessCompressedAnimation, 224 bytes (hk 2014, 64-bit), after the hkaAnimation base (+16 .. +55):
+#   +56  dynamicTranslations[f32]   +72  staticTranslations[f32]   +88  translationTypeAndOffsets[4 x i16 per track]
+#   +104 dynamicRotations[f32 x 4]  +120 staticRotations[f32 x 4]  +136 rotationTypeAndOffsets[i16 per track]
+#   +152 dynamicScales[f32]         +168 staticScales[f32]         +184 scaleTypeAndOffsets[4 x i16 per track]
+#   +200 floats[f32]                +216 numFrames(i32)
+# A code is (index << 2) | type, type 0 = default (translation 0, scale 1, rotation identity), 1 = static (index into
+# the static array), 2 = dynamic (index = dynamic component / track number). Translation and scale codes are per axis
+# (the 4th i16 is unused); rotation codes are per track. Dynamic values are stored FRAME-MAJOR: frame f holds every
+# dynamic component in index order (measured: 0.08 deg mean step frame-major against 122 deg component-major; the
+# array sizes equal the dynamic counts x numFrames exactly). Measured on pipboyIdle (1201 frames, 94 tracks).
+LOSSLESS_DEFAULT, LOSSLESS_STATIC, LOSSLESS_DYNAMIC = 0, 1, 2
+
+
+def decode_lossless(p: Packfile, o: int) -> Animation:
+    atype, duration, ntt, nft = p.unpack("<ifii", o + 16)
+    dyn_t = [v[0] for v in _array(p, o + 56, "<f", 4)]
+    sta_t = [v[0] for v in _array(p, o + 72, "<f", 4)]
+    code_t = _array(p, o + 88, "<4h", 8)
+    dyn_r = _array(p, o + 104, "<4f", 16)
+    sta_r = _array(p, o + 120, "<4f", 16)
+    code_r = [v[0] for v in _array(p, o + 136, "<h", 2)]
+    dyn_s = [v[0] for v in _array(p, o + 152, "<f", 4)]
+    sta_s = [v[0] for v in _array(p, o + 168, "<f", 4)]
+    code_s = _array(p, o + 184, "<4h", 8)
+    n_floats = p.array(o + 200)[1]
+    num_frames, = p.unpack("<i", o + 216)
+    if nft or n_floats:
+        raise HkAnimError(f"lossless clip with {nft} float tracks / {n_floats} float values: not decoded")
+    if num_frames < 1:
+        raise HkAnimError(f"lossless clip with {num_frames} frames")
+    if not (len(code_t) == len(code_r) == len(code_s) == ntt):
+        raise HkAnimError(f"lossless code tables {len(code_t)}/{len(code_r)}/{len(code_s)} for {ntt} tracks")
+    axis_t = [v for c in code_t for v in c[:3]]
+    axis_s = [v for c in code_s for v in c[:3]]
+    for v in axis_t + code_r + axis_s:
+        if v < 0 or v & 3 == 3:
+            raise HkAnimError(f"lossless code {v}: type not measured")
+
+    def n_dyn(codes):
+        return sum(1 for v in codes if v & 3 == LOSSLESS_DYNAMIC)
+    dt, dr, ds = n_dyn(axis_t), n_dyn(code_r), n_dyn(axis_s)
+    if len(dyn_t) != dt * num_frames or len(dyn_r) != dr * num_frames or len(dyn_s) != ds * num_frames:
+        raise HkAnimError(f"lossless dynamic sizes {len(dyn_t)}/{len(dyn_r)}/{len(dyn_s)} != "
+                          f"{dt}/{dr}/{ds} x {num_frames} frames")
+    for codes, static, dyn_n, what in ((axis_t, sta_t, dt, "translation"), (code_r, sta_r, dr, "rotation"),
+                                       (axis_s, sta_s, ds, "scale")):
+        for v in codes:
+            typ, idx = v & 3, v >> 2
+            if typ == LOSSLESS_STATIC and idx >= len(static) or typ == LOSSLESS_DYNAMIC and idx >= dyn_n:
+                raise HkAnimError(f"lossless {what} code {v} indexes past its array")
+
+    def axis(v, static, dyn, n_d, default, f):
+        typ, idx = v & 3, v >> 2
+        if typ == LOSSLESS_DEFAULT:
+            return default
+        if typ == LOSSLESS_STATIC:
+            return static[idx]
+        return dyn[f * n_d + idx]
+
+    norms: List[float] = []
+    tracks: List[List[Transform]] = []
+    for t in range(ntt):
+        ct, cs, cr = code_t[t][:3], code_s[t][:3], code_r[t]
+        typ, idx = cr & 3, cr >> 2
+        tr = []
+        for f in range(num_frames):
+            pos = tuple(axis(v, sta_t, dyn_t, dt, 0.0, f) for v in ct)
+            scl = tuple(axis(v, sta_s, dyn_s, ds, 1.0, f) for v in cs)
+            if typ == LOSSLESS_DEFAULT:
+                q = (0.0, 0.0, 0.0, 1.0)
+            else:
+                raw = sta_r[idx] if typ == LOSSLESS_STATIC else dyn_r[f * dr + idx]
+                norms.append(math.sqrt(sum(c * c for c in raw)))
+                q = _normalize(raw)
+            tr.append((pos, q, scl))
+        tracks.append(tr)
+    frame_dur = duration / (num_frames - 1) if num_frames > 1 else 0.0
+    anim = Animation(atype, duration, num_frames, frame_dur, ntt, nft, tracks)
+    anim.stats = {
+        "forms": {"lossless_dynamic_translation_components": dt, "lossless_dynamic_rotation_tracks": dr,
+                  "lossless_dynamic_scale_components": ds, "lossless_static_translation_values": len(sta_t),
+                  "lossless_static_rotations": len(sta_r), "lossless_static_scale_values": len(sta_s)},
+        "rotation_cp_sign_flips": 0, "max_blend_norm_dev": 0.0, "packed_quaternions": len(norms),
+        "max_packed_quat_norm_dev": max((abs(n - 1.0) for n in norms), default=0.0),
+        "packed_quat_dropped_not_largest": 0, "packed_quat_kept_three_over_unit": 0,
+        "block_boundary_max_translation_diff": 0.0, "block_boundary_max_rotation_diff_deg": 0.0, "num_blocks": 1,
+        "compression": "lossless"}
+    return anim
+
+
+# Animation classes this reader decodes; any other hka*Animation in a file is refused instead of being dropped.
+DECODERS = {"hkaSplineCompressedAnimation": decode_spline, "hkaLosslessCompressedAnimation": decode_lossless}
+
+
+def _is_animation_class(c: str) -> bool:
+    return c.startswith("hka") and c.endswith("Animation")
+
+
+# --------------------------------------------------------------------------------------------------------------------
 # file-level entry points
 # --------------------------------------------------------------------------------------------------------------------
 def load(data: bytes) -> HkxFile:
@@ -522,15 +625,16 @@ def load(data: bytes) -> HkxFile:
     frames = {o: read_reference_frame(p, o) for o, c in objs if c == "hkaDefaultAnimatedReferenceFrame"}
     anims = []
     for o, c in objs:
-        if c == "hkaSplineCompressedAnimation":
-            a = decode_spline(p, o)
+        dec = DECODERS.get(c)
+        if dec is not None:
+            a = dec(p, o)
             a.annotations = read_annotations(p, o)
             em = p.pointer(o + 32)
             if em is not None:
                 a.reference_frame = frames.get(em)
             anims.append(a)
-        elif c in ("hkaInterleavedUncompressedAnimation", "hkaQuantizedAnimation", "hkaPredictiveCompressedAnimation"):
-            raise HkAnimError(f"{c} is not decoded (not measured in the Fallout 4 robot/deathclaw clips)")
+        elif _is_animation_class(c):
+            raise HkAnimError(f"{c} is not decoded (only {sorted(DECODERS)} are measured)")
     return HkxFile(skeletons, anims, bindings, classes)
 
 
