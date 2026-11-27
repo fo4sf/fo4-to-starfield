@@ -88,6 +88,9 @@ class Variant:
     description: str
     bats: Dict[str, str]           # file -> text
     slow: str                      # the sgtm value of the slow batch
+    kind: str = "raise"            # "raise" (pipboyUp + Idle + Down, vanilla length) | "pickup" (pickup + Down)
+    stage: str = ""                # folder under OUT_ROOT
+    join_blend: int = 0            # frames eased into pipboyDown
 
     @property
     def main_ba2(self) -> str:
@@ -103,15 +106,18 @@ def _bats(stem: str, slow: str, what: str) -> Dict[str, str]:
 
 
 P1A = Variant("p1a", "P1a: Fallout 4 pipboyUp + pipboyIdle + pipboyDown", "FO4SF_P1aPipboyRaise.esm",
-              "fp-anim P1a: FO4 pipboyUp/Idle/Down on idleexaminewatch", _bats("pp1a", "0.05", "P1a"), "0.05")
+              "fp-anim P1a: FO4 pipboyUp/Idle/Down on idleexaminewatch", _bats("pp1a", "0.05", "P1a"), "0.05",
+              kind="raise", stage="P1a", join_blend=JOIN_BLEND["p1a"])
 P1B = Variant("p1b", "P1b: Fallout 4 Pip-Boy pickup (Furniture\\Pipboy\\Activate) + pipboyDown",
               "FO4SF_P1bPipboyPickup.esm", "fp-anim P1b: FO4 Pip-Boy pickup on idleexaminewatch",
-              _bats("pp1b", "0.25", "P1b"), "0.25")
+              _bats("pp1b", "0.25", "P1b"), "0.25", kind="pickup", stage="P1b", join_blend=JOIN_BLEND["p1b"])
 VARIANTS = {v.name: v for v in (P1A, P1B)}
 
 
 def out_dir(v: Variant) -> Path:
-    return OUT_ROOT / ("P1a" if v.name == "p1a" else "P1b")
+    if not v.stage:
+        raise P1Error(f"variant {v.name} names no stage folder")
+    return OUT_ROOT / v.stage
 
 
 def sha256_bytes(b: bytes) -> str:
@@ -123,31 +129,33 @@ def sequence_plan(v: Variant, n_up: int, n_idle: int, n_down: int, n_pick: int, 
     """The clip pieces of a variant as [{clip, first, last}] (inclusive Fallout 4 frame ranges). p1a fills the
     vanilla length `target`: all of pipboyUp, pipboyIdle from its frame 1 (frame 0 repeats pipboyUp's end) held for
     the frames left, then all of pipboyDown. p1b: the whole pickup, then all of pipboyDown."""
-    if v.name == "p1a":
+    if v.kind == "raise":
         idle = target - n_up - n_down
         if idle < 1 or idle + 1 > n_idle:
             raise P1Error(f"pipboyIdle cannot fill {idle} frames of a {target}-frame clip")
         return [{"clip": "pipboyUp", "first": 0, "last": n_up - 1},
                 {"clip": "pipboyIdle", "first": 1, "last": idle},
                 {"clip": "pipboyDown", "first": 0, "last": n_down - 1}]
-    if v.name == "p1b":
+    if v.kind == "pickup":
         return [{"clip": "pickup", "first": 0, "last": n_pick - 1},
                 {"clip": "pipboyDown", "first": 0, "last": n_down - 1}]
-    raise P1Error(f"unknown variant {v.name}")
+    raise P1Error(f"unknown variant kind {v.kind!r} ({v.name})")
 
 
 def plan_frames(plan: Sequence[dict]) -> int:
     return sum(p["last"] - p["first"] + 1 for p in plan)
 
 
-def probe_config(v: Variant, files: Dict[str, str]) -> dict:
-    """probe.json for install.ps1 / uninstall.ps1. files: {staged path relative to the stage: sha256}."""
+def probe_config(v: Variant, files: Dict[str, str], family: Optional[Sequence[Variant]] = None) -> dict:
+    """probe.json for install.ps1 / uninstall.ps1. files: {staged path relative to the stage: sha256}. family: the
+    variants that override the same clip (default the P1 ones); install refuses while any other one is present."""
     install = [{"src": v.plugin, "root": "data", "dest": v.plugin, "sha256": files[v.plugin]},
                {"src": v.main_ba2, "root": "data", "dest": v.main_ba2, "sha256": files[v.main_ba2]}]
     for b in sorted(v.bats):
         install.append({"src": "bat\\" + b, "root": "game", "dest": b, "sha256": files["bat\\" + b]})
     return {"probe": f"fp-anim-{v.name}", "plugin": v.plugin, "ba2": v.main_ba2,
-            "conflicts": sorted(o.plugin for o in VARIANTS.values() if o.name != v.name),
+            "conflicts": sorted(o.plugin for o in (VARIANTS.values() if family is None else family)
+                                if o.plugin != v.plugin),
             "install_files": install}
 
 
@@ -197,7 +205,26 @@ def _r(v, n=4):
     return [round(x, n) for x in v]
 
 
-def build(v: Variant, starfield_dir: Path = STARFIELD_DIR, fo4_data: Path = FO4_DATA, dll: Optional[str] = None) -> dict:
+class P1Hooks:
+    """What build() does differently per probe generation. P1: the plain retarget (no Pip-Boy mode, no ease)."""
+    family: Optional[Sequence[Variant]] = None       # probe_config conflicts (None: the P1 variants)
+
+    def retarget(self, v: Variant, ctx: dict):
+        """(retargeter, Starfield parent-local frames) for ctx's Fallout 4 frames."""
+        rt = fpr.FirstPersonRetargeter(ctx["fo4"], ctx["sf"], ctx["base"]).prepare()
+        return rt, rt.retarget(ctx["frames_fo4"])
+
+    def measure(self, v: Variant, ctx: dict) -> dict:
+        """Extra report entries, from the read-back clip (ctx["got"])."""
+        return {}
+
+    def readme(self, v: Variant, rep: dict, manifest: dict) -> str:
+        return readme(v, rep, manifest)
+
+
+def build(v: Variant, starfield_dir: Path = STARFIELD_DIR, fo4_data: Path = FO4_DATA, dll: Optional[str] = None,
+          hooks: Optional[P1Hooks] = None) -> dict:
+    hooks = hooks or P1Hooks()
     out = ra2.check_out_dir(out_dir(v))
     if (out / "receipt.json").exists():
         raise P1Error(f"{out}: receipt.json exists (installed); run uninstall.ps1 before rebuilding")
@@ -233,7 +260,7 @@ def build(v: Variant, starfield_dir: Path = STARFIELD_DIR, fo4_data: Path = FO4_
     clips = {"pipboyUp": hrt.decode_fo4_clip(_fo4(fo4a, FO4_UP), fo4),
              "pipboyIdle": hrt.decode_fo4_clip(_fo4(fo4a, FO4_IDLE), fo4),
              "pipboyDown": hrt.decode_fo4_clip(_fo4(fo4a, FO4_DOWN), fo4)}
-    if v.name == "p1b":
+    if v.kind == "pickup":
         clips["pickup"] = hrt.decode_fo4_clip(_fo4(fo4a, FO4_PICKUP), fo4)
     for name, c in clips.items():
         if max(abs(x) for r in c.root for x in r) > 1e-4 or c.stats["root_track_max"] > 1e-3:
@@ -253,7 +280,7 @@ def build(v: Variant, starfield_dir: Path = STARFIELD_DIR, fo4_data: Path = FO4_
         start = len(frames_fo4) if k else 0
         if k:
             raw_step = fpr.seam(fo4.parents, frames_fo4[-1], piece[0], arm_idx)
-            blend = JOIN_BLEND[v.name] if p["clip"] == "pipboyDown" else 0
+            blend = v.join_blend if p["clip"] == "pipboyDown" else 0
             frames_fo4 = fpr.join(frames_fo4, piece, blend=blend)
             seams.append({"into": p["clip"], "at_frame": start, "step_without_blend": raw_step, "blend_frames": blend,
                           "step_at_join": fpr.seam(fo4.parents, frames_fo4[start - 1], frames_fo4[start], arm_idx),
@@ -266,12 +293,13 @@ def build(v: Variant, starfield_dir: Path = STARFIELD_DIR, fo4_data: Path = FO4_
     n = len(frames_fo4)
     if n != plan_frames(plan):
         raise P1Error(f"{n} frames for a plan of {plan_frames(plan)}")
-    if v.name == "p1a" and n != vc["frame_count"]:
-        raise P1Error(f"p1a must keep the vanilla length {vc['frame_count']}, has {n}")
+    if v.kind == "raise" and n != vc["frame_count"]:
+        raise P1Error(f"{v.name} must keep the vanilla length {vc['frame_count']}, has {n}")
 
     # ---------------------------------------------------------------- retarget, write, read back
-    rt = fpr.FirstPersonRetargeter(fo4, sf, base).prepare()
-    sf_frames = rt.retarget(frames_fo4)
+    ctx = {"fo4": fo4, "sf": sf, "base": base, "v_frames": v_frames, "frames_fo4": frames_fo4, "plan": plan,
+           "clips": clips, "bones": bones}
+    rt, sf_frames = hooks.retarget(v, ctx)
     clip_dir = data / Path(*SF_CLIP.split("\\")).parent
     clip_dir.mkdir(parents=True)
     af_path = data / Path(*SF_CLIP.split("\\"))
@@ -342,6 +370,8 @@ def build(v: Variant, starfield_dir: Path = STARFIELD_DIR, fo4_data: Path = FO4_
         "track_every_10_frames": track, "vanilla_track_every_10_frames": van_track,
         "rig": {"path": SF_RIG, "bones": len(bones), "clip_bones": len(cbones), "precision": rig["precision"]},
     }
+    ctx.update({"rt": rt, "written": sf_frames, "got": got})
+    report.update(hooks.measure(v, ctx))
 
     # ---------------------------------------------------------------- plugin, archive, batch files, scripts
     plugin_path = out / v.plugin
@@ -360,7 +390,7 @@ def build(v: Variant, starfield_dir: Path = STARFIELD_DIR, fo4_data: Path = FO4_
         shutil.copyfile(HERE / src, out / dst)
     staged = {v.plugin: ra2.sha256_file(plugin_path), v.main_ba2: ra2.sha256_file(out / v.main_ba2)}
     staged.update({"bat\\" + f: ra2.sha256_file(bat_dir / f) for f in v.bats})
-    (out / "probe.json").write_text(json.dumps(probe_config(v, staged), indent=1), encoding="utf-8")
+    (out / "probe.json").write_text(json.dumps(probe_config(v, staged, hooks.family), indent=1), encoding="utf-8")
     (out / "bone-map.md").write_text(bone_map_md(cov, rt.report), encoding="utf-8")
     (out / "report.json").write_text(json.dumps(report, indent=1, default=str), encoding="utf-8")
     manifest = {"probe": f"fp-anim-{v.name}", "files": {}, "data_files": {}}
@@ -369,7 +399,7 @@ def build(v: Variant, starfield_dir: Path = STARFIELD_DIR, fo4_data: Path = FO4_
         key = "data_files" if p.parts[len(out.parts)] == "Data" else "files"
         manifest[key][str(p.relative_to(out))] = {"sha256": ra2.sha256_file(p), "size_bytes": p.stat().st_size}
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
-    (out / "README.md").write_text(readme(v, report, manifest), encoding="utf-8")
+    (out / "README.md").write_text(hooks.readme(v, report, manifest), encoding="utf-8")
     report["verify"] = verify(v)
     (out / "report.json").write_text(json.dumps(report, indent=1, default=str), encoding="utf-8")
     return report
@@ -467,7 +497,7 @@ def readme(v: Variant, rep: dict, manifest: dict) -> str:
         "- Batch names have no m, n or v; the files hold only vanilla names.", "",
         "## What to look for", "",
     ]
-    if v.name == "p1a":
+    if v.kind == "raise":
         lines += [
             "- No 0.6 s still lead-in: the left arm comes up at once and reaches the face-on pose at about 0.43 s "
             "(vanilla: still until 0.6 s, raised by 1.9 s).",

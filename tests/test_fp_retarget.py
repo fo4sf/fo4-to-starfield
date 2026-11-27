@@ -257,6 +257,197 @@ class FirstPersonRetargetTests(unittest.TestCase):
             self.assertAlmostEqual(got, want, places=9)
 
 
+def _stretched(fo4, amount, pitch_deg=0.0):
+    """The toy Fallout 4 rest frame with both collarbones translated `amount` m outwards (as the real Pip-Boy clips
+    do, about 0.20 m) and the camera pitched."""
+    fix = fo4.index()
+    fr = _rest_frame(fo4)
+    cw = hrt.world_of(fo4.parents, fr)[fix["Chest"]][1]
+    for side, sx in (("L", -1.0), ("R", 1.0)):
+        i = fix[f"{side}Arm_Collarbone"]
+        t, q = fr[i]
+        fr[i] = (tuple(a + b for a, b in zip(t, aa.q_rotate(aa.q_conj(cw), (sx * amount, 0.0, 0.0)))), q)
+    if pitch_deg:
+        ci = fix["Camera"]
+        fr[ci] = (fr[ci][0], aa.q_norm(aa.q_mul(aa.q_from_axis_angle((1, 0, 0), math.radians(pitch_deg)), fr[ci][1])))
+    return fr
+
+
+class PipboyModeTests(unittest.TestCase):
+    """P2 Pip-Boy mode on the toy rigs; the toy Starfield rest pose stands in for the vanilla examine-watch hold."""
+
+    def setUp(self):
+        self.fo4, self.sf = toy_fo4(), toy_sf()
+        rest = _rest_frame(self.sf)
+        self.mode = fpr.PipboyMode.from_vanilla(self.sf, rest, [rest, rest], 0.5)
+        self.rt = fpr.FirstPersonRetargeter(self.fo4, self.sf, pipboy=self.mode).prepare()
+        self.plain = fpr.FirstPersonRetargeter(self.fo4, self.sf).prepare()
+        self.six, self.fix = self.sf.index(), self.fo4.index()
+
+    def cs(self, skel, w, bone):
+        return fpr.camera_space(w, skel.index()["Camera"], skel.index()[bone])
+
+    def test_from_vanilla_reads_the_hold(self):
+        w = self.sf.rest_world()
+        sh = fpr._mid(self.cs(self.sf, w, "L_Biceps"), self.cs(self.sf, w, "R_Biceps"))
+        el = tuple(a - b for a, b in zip(self.cs(self.sf, w, "L_Forearm"), self.cs(self.sf, w, "L_Biceps")))
+        for got, want in zip(self.mode.shoulder_centre_cam + self.mode.elbow_offset_cam, sh + el):
+            self.assertAlmostEqual(got, want, places=9)
+        self.assertEqual(sorted(self.mode.body_cam), sorted(fpr.BODY_SF))
+        with self.assertRaises(hrt.RetargetError):
+            fpr.PipboyMode.from_vanilla(self.sf, _rest_frame(self.sf), [], 0.5)
+
+    def test_sigma_follows_the_collarbone_stretch(self):
+        for amount, want in ((0.0, 0.0), (0.1005, 0.5), (0.201, 1.0), (0.3, 1.0)):
+            self.assertAlmostEqual(self.rt.pipboy_weight(_stretched(self.fo4, amount)), want, places=6)
+        self.assertEqual(self.plain.pipboy_weight(_stretched(self.fo4, 0.201)), 0.0)
+
+    def test_no_stretch_is_the_p1_solver_exactly(self):
+        rng = random.Random(3)
+        fr = _rest_frame(self.fo4)
+        for i, n in enumerate(self.fo4.names):
+            if n.startswith(("LArm_U", "LArm_F", "RArm_U", "RArm_F")) or n == "Chest":
+                t, q = fr[i]
+                axis = tuple(rng.uniform(-1, 1) for _ in range(3))
+                fr[i] = (t, aa.q_norm(aa.q_mul(q, aa.q_from_axis_angle(axis, math.radians(rng.uniform(-15, 15))))))
+        a, b = self.rt.pose(fr), self.plain.pose(fr)
+        self.assertEqual(self.rt.stats["sigma"], [0.0])
+        for (ta, qa), (tb, qb) in zip(a, b):
+            self.assertLess(math.dist(ta, tb), 1e-12)
+            self.assertLess(aa.q_angle(qa, qb), 1e-9)
+
+    def test_full_stretch_keeps_starfields_body_and_scales_the_hands(self):
+        """sigma 1 with a 16 deg pitch: the shoulder centre and body sit as in the reference against the camera (P1
+        would follow Fallout 4's higher torso), the left wrist is s x k x Fallout 4's hand about the lens, the right
+        wrist keeps k x Fallout 4's offset from the left, the elbow bends toward the reference side."""
+        fr = _stretched(self.fo4, 0.201, pitch_deg=-16)
+        out = self.rt.pose(fr)
+        self.assertAlmostEqual(self.rt.stats["sigma"][-1], 1.0, places=9)
+        self.assertEqual(max(self.rt.stats["ik_miss_m"]), 0.0)
+        sw, fw = _world(self.sf, out), _world(self.fo4, fr)
+        six, fix = self.six, self.fix
+        sh = fpr._mid(self.cs(self.sf, sw, "L_Biceps"), self.cs(self.sf, sw, "R_Biceps"))
+        self.assertLess(math.dist(sh, self.mode.shoulder_centre_cam), 1e-6)
+        cq = sw[six["Camera"]][1]
+        for b, rel in self.mode.body_cam.items():
+            got = aa.q_mul(aa.q_conj(cq), sw[six[b]][1])
+            self.assertLess(math.degrees(aa.q_angle(aa.q_norm(got), rel)), 1e-4, b)
+        rel = lambda skel, w, b: tuple(x - y for x, y in zip(w[skel.index()[b]][0], w[skel.index()["Camera"]][0]))
+        fl, fr_ = rel(self.fo4, fw, "LArm_Hand"), rel(self.fo4, fw, "RArm_Hand")
+        want_l = tuple(0.5 * 0.95 * x for x in fl)
+        self.assertLess(math.dist(rel(self.sf, sw, "L_Wrist"), want_l), 1e-6)
+        want_r = tuple(a + 0.95 * (b - c) for a, b, c in zip(want_l, fr_, fl))
+        self.assertLess(math.dist(rel(self.sf, sw, "R_Wrist"), want_r), 1e-6)
+        # the elbow lies on the reference elbow's side of the shoulder -> wrist line
+        s_, e_, w_ = (self.cs(self.sf, sw, b) for b in ("L_Biceps", "L_Forearm", "L_Wrist"))
+        u = tuple(b - a for a, b in zip(s_, w_))
+        n = math.sqrt(sum(x * x for x in u))
+        u = tuple(x / n for x in u)
+        perp = lambda v: tuple(x - u[i] * sum(a * b for a, b in zip(v, u)) for i, x in enumerate(v))
+        side = sum(a * b for a, b in zip(perp(tuple(b - a for a, b in zip(s_, e_))), perp(self.mode.elbow_offset_cam)))
+        self.assertGreater(side, 0.0)
+        # P1 follows Fallout 4's shoulders instead: the toy torso sits `drop` = 0.10 m lower in Starfield
+        p1 = _world(self.sf, self.plain.pose(fr))
+        sh1 = fpr._mid(self.cs(self.sf, p1, "L_Biceps"), self.cs(self.sf, p1, "R_Biceps"))
+        self.assertGreater(math.dist(sh1, self.mode.shoulder_centre_cam), 0.05)
+
+    def test_min_reach_pushes_the_target_along_its_ray(self):
+        mode = fpr.PipboyMode.from_vanilla(self.sf, _rest_frame(self.sf), [_rest_frame(self.sf)], 0.5,
+                                           min_reach_m=0.30)
+        rt = fpr.FirstPersonRetargeter(self.fo4, self.sf, pipboy=mode).prepare()
+        fr = _stretched(self.fo4, 0.201)
+        sw, base = _world(self.sf, rt.pose(fr)), _world(self.sf, self.rt.pose(fr))
+        a, b = self.cs(self.sf, sw, "L_Wrist"), self.cs(self.sf, base, "L_Wrist")
+        self.assertGreater(math.hypot(*a), math.hypot(*b) + 0.01)            # farther away ...
+        cos = sum(x * y for x, y in zip(a, b)) / (math.hypot(*a) * math.hypot(*b))
+        self.assertGreater(cos, 1 - 1e-9)                                     # ... on the same ray
+        self.assertAlmostEqual(math.dist(sw[self.six["L_Wrist"]][0], sw[self.six["L_Biceps"]][0]), 0.30, places=6)
+
+    def test_prepare_checks_the_mode(self):
+        bad = fpr.PipboyMode(dict(self.mode.body_cam, NoSuchBone=hrt.IDENTITY), (0, 0, 0), (0, 0, 0), 0.5)
+        with self.assertRaises(hrt.RetargetError):
+            fpr.FirstPersonRetargeter(self.fo4, self.sf, pipboy=bad).prepare()
+        bad = fpr.PipboyMode(self.mode.body_cam, (0, 0, 0), (0, 0, 0), 0.5, stretch_bone="NoSuchBone")
+        with self.assertRaises(hrt.RetargetError):
+            fpr.FirstPersonRetargeter(self.fo4, self.sf, pipboy=bad).prepare()
+        bad = fpr.PipboyMode(self.mode.body_cam, (0, 0, 0), (0, 0, 0), 0.0)
+        with self.assertRaises(hrt.RetargetError):
+            fpr.FirstPersonRetargeter(self.fo4, self.sf, pipboy=bad).prepare()
+
+
+class GeometryHelperTests(unittest.TestCase):
+    def test_ik_pole_matches_two_bone_ik_and_bends_toward_the_pole(self):
+        hip, knee, ankle, tgt = (0, 0, 0), (0.1, 0.25, 0.0), (0.0, 0.5, 0.0), (0.0, 0.3, 0.1)
+        a, b = hrt.two_bone_ik(hip, knee, ankle, tgt), fpr.two_bone_ik_pole(hip, knee, ankle, tgt, knee)
+        for x, y in zip(a[:2], b[:2]):
+            self.assertLess(math.dist(x, y), 1e-12)
+        k, reached, miss = fpr.two_bone_ik_pole(hip, knee, ankle, tgt, (-1.0, 0.1, 0.0))
+        self.assertLess(k[0], 0.0)
+        self.assertEqual(miss, 0.0)
+        self.assertAlmostEqual(math.dist(hip, k), math.dist(hip, knee), places=9)
+        self.assertAlmostEqual(math.dist(k, reached), math.dist(knee, ankle), places=9)
+        self.assertLess(math.dist(reached, tgt), 1e-9)
+
+    def test_keep_reach(self):
+        cam, sh = (0.0, 0.0, 0.0), (-0.17, 0.05, -0.25)
+        far = (0.0, 0.3, -0.05)
+        self.assertEqual(fpr.keep_reach(cam, far, sh, 0.2), far)
+        near = (-0.15, 0.06, -0.28)
+        got = fpr.keep_reach(cam, near, sh, 0.2)
+        self.assertAlmostEqual(math.dist(got, sh), 0.2, places=9)
+        n0, n1 = math.hypot(*near), math.hypot(*got)
+        self.assertGreater(n1, n0)
+        for x, y in zip(near, got):
+            self.assertAlmostEqual(x / n0, y / n1, places=9)
+        self.assertEqual(fpr.keep_reach(cam, near, sh, 0.0), near)
+
+    def test_cam_to_model_inverts_camera_space(self):
+        q = aa.q_norm(aa.q_mul(aa.q_from_axis_angle((1, 0, 0), math.radians(-16)), _qx(90)))
+        w = [((0.0, 0.0, 0.0), hrt.IDENTITY), ((0.0, 0.0, 1.6), q)]
+        v = (0.07, 0.49, -0.045)
+        p = tuple(a + b for a, b in zip(w[1][0], fpr.cam_to_model(q, v)))
+        w.append((p, hrt.IDENTITY))
+        for got, want in zip(fpr.camera_space(w, 1, 2), v):
+            self.assertAlmostEqual(got, want, places=9)
+
+    def test_smoothstep(self):
+        self.assertEqual([fpr.smoothstep(x) for x in (-1, 0, 0.5, 1, 2)], [0.0, 0.0, 0.5, 1.0, 1.0])
+
+
+class EaseTests(unittest.TestCase):
+    def _clip(self, n):
+        return [[((0.0, 0.0, 0.0), hrt.IDENTITY), ((1.0, 0.1 * f, 0.0), aa.q_from_axis_angle((0, 0, 1), math.radians(10 * f)))]
+                for f in range(n)]
+
+    def test_ends_land_on_the_pose_and_the_middle_is_kept(self):
+        clip = self._clip(20)
+        pose0 = [((0.0, 0.0, 0.0), hrt.IDENTITY), ((1.0, -1.0, 0.5), aa.q_from_axis_angle((1, 0, 0), math.radians(170)))]
+        out = fpr.ease_ends(clip, pose0, 6, 8)
+        for f in (0, 19):
+            self.assertEqual(fpr.seam([-1, 0], out[f], pose0), {"rot_deg": 0.0, "pos_m": 0.0})
+        for f in range(6, 12):
+            self.assertEqual(out[f], clip[f])
+        w = fpr.ease_weights(20, 6, 8)
+        self.assertEqual((w[0], w[3], w[6], w[11], w[19]), (0.0, 0.5, 1.0, 1.0, 0.0))
+        self.assertTrue(all(a <= b for a, b in zip(w[:7], w[1:7])))
+        self.assertAlmostEqual(out[3][1][0][1], (-1.0 + 0.3) / 2, places=9)
+        with self.assertRaises(hrt.RetargetError):
+            fpr.ease_weights(10, 6, 8)
+        with self.assertRaises(hrt.RetargetError):
+            fpr.ease_ends(clip, pose0[:1], 2, 2)
+
+    def test_retargeter_ease_keeps_helpers_on_the_wrists(self):
+        fo4, sf = toy_fo4(), toy_sf()
+        rt = fpr.FirstPersonRetargeter(fo4, sf).prepare()
+        frames = rt.retarget([_stretched(fo4, 0.0, pitch_deg=-10 * k) for k in range(8)])
+        pose0 = [((0.0, 0.0, 0.0), hrt.IDENTITY)] + list(sf.rest[1:])
+        six = sf.index()
+        for fr in rt.ease_ends(frames, pose0, 3, 3):
+            w = _world(sf, fr)
+            for c, wr in (("L_HandIk", "L_Wrist"), ("R_HandIk", "R_Wrist")):
+                self.assertLess(math.dist(w[six[c]][0], w[six[wr]][0]), 1e-9)
+
+
 class SequenceTests(unittest.TestCase):
     def _clip(self, n, angle0, step):
         return [[((0.0, 0.0, 0.0), hrt.IDENTITY), ((1.0, 0.0, 0.0), aa.q_from_axis_angle((0, 0, 1), math.radians(angle0 + step * f)))]
@@ -315,6 +506,43 @@ class StageHelperTests(unittest.TestCase):
             roots = {f["dest"]: f["root"] for f in cfg["install_files"]}
             self.assertEqual(roots[v.plugin], "data")
             self.assertTrue(all(roots[f] == "game" for f in v.bats))
+
+    def test_p2_variants_conflict_with_every_other_override(self):
+        import stage_fp_p2 as s2
+        import stage_ra2_handy as ra2
+        st = self.st
+        everyone = list(st.VARIANTS.values()) + list(s2.VARIANTS.values())
+        self.assertEqual(len({v.plugin for v in everyone}), 4)
+        self.assertEqual(len({v.stage for v in everyone}), 4)
+        self.assertEqual(sum(len(v.bats) for v in everyone), len({b for v in everyone for b in v.bats}))
+        for v in s2.VARIANTS.values():
+            ra2.validate_bats(v.bats)
+            self.assertTrue(v.plugin.startswith("FO4SF_P2") and v.plugin.endswith(".esm"))
+            cfg = st.probe_config(v, {**{v.plugin: "1" * 64, v.main_ba2: "2" * 64}, **{"bat\\" + f: "3" * 64 for f in v.bats}},
+                                  s2.FAMILY)
+            self.assertEqual(cfg["conflicts"], sorted(o.plugin for o in everyone if o is not v))
+            n = st.plan_frames(st.sequence_plan(v, 27, 1201, 21, 581, target=166))
+            self.assertEqual(n, {"raise": 166, "pickup": 602}[v.kind])
+            self.assertTrue(all(0 <= f < n for f in s2.KEY_FRAMES[v.name]))
+            self.assertLessEqual(sum(s2.EASE[v.name]), n)
+        self.assertEqual(st.probe_config(st.P1A, {st.P1A.plugin: "1", st.P1A.main_ba2: "2",
+                                                   **{"bat\\" + f: "3" for f in st.P1A.bats}})["conflicts"], [st.P1B.plugin])
+
+    def test_p2_pure_helpers(self):
+        import stage_fp_p2 as s2
+        self.assertAlmostEqual(s2.hold_scale(0.497), 0.235 / 0.497)
+        with self.assertRaises(self.st.P1Error):
+            s2.hold_scale(0.0)
+        plan = self.st.sequence_plan(s2.P2A, 27, 1201, 21, 0, target=166)
+        self.assertEqual([s2.piece_of(plan, f) for f in (0, 26, 27, 144, 145, 165)],
+                         ["pipboyUp 0", "pipboyUp 26", "pipboyIdle 1", "pipboyIdle 118", "pipboyDown 0", "pipboyDown 20"])
+        with self.assertRaises(self.st.P1Error):
+            s2.piece_of(plan, 166)
+        d = s2.view_angles((0.07, 0.49, -0.045))
+        self.assertEqual((d["dist_m"], d["right_cm"], d["up_cm"]), (0.497, 7.0, -4.5))
+        self.assertAlmostEqual(d["off_axis_deg"], 9.6, places=1)
+        self.assertAlmostEqual(s2._seg_near((-1.0, 1.0, 0.0), (1.0, 1.0, 0.0)), 1.0, places=9)
+        self.assertAlmostEqual(s2._angle_to_view((0, 0, 0), (1.0, 0.0, 0.0)), 90.0, places=9)
 
     def test_bone_map_md_lists_everything(self):
         cov = fpr.coverage(toy_fo4(), toy_sf())

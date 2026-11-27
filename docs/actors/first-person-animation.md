@@ -1,8 +1,8 @@
 # First-person animation: Fallout 4 clips on Starfield's first-person rig (fp-anim lane, 27 Nov 2026)
 
 Owner decision D-PIP-22 (27 Nov): the Pip-Boy raise becomes Fallout 4's own `pipboyUp` / `pipboyIdle` / `pipboyDown`,
-and the pickup becomes Fallout 4's own pickup clip. This doc covers the converter pieces and probe P1. Everything here
-was built and measured offline; nothing has run in the game yet. Converted files never go into Git; the tests use
+and the pickup becomes Fallout 4's own pickup clip. This doc covers the converter pieces and probes P1 and P2. Everything
+here was built and measured offline; P1 ran in game on 27 Nov (section 4), P2 has not. Converted files never go into Git; the tests use
 made-up skeletons and files.
 
 Marks: **[measured]** read from the game files; **[built]** in this branch; **[not proven]** needs the game.
@@ -82,15 +82,58 @@ and restores Plugins.txt byte for byte. Tested against a fake game folder (`test
 Trigger: `bat pp1a` / `bat pp1b` (`player.playidle idleexaminewatch`), `pp1as` / `pp1bs` slow motion, `pp1ar` / `pp1br`
 back to `sgtm 1`. The F7 raise and `HandlePipboyPickup` play the same idle.
 
-## 5. Not proven
+In game (27 Nov, lead): the override is read (console and F7 raise), the clip's Camera bone drives the view, and P1b's
+kneel looks right. In the standing hold (pipboyIdle, the pickup's standing part) and the start of pipboyDown the left
+upper arm crosses the lower view as a huge sleeve.
 
-1. That a plugin-archive override of a first-person DynamicIdle clip is read (proven for gun clips only).
-2. That the view follows the clip's Camera bone. Vanilla precedent: the examine-watch clip pitches it about 15 deg, and
-   first-person furniture clips (`surgicalbed_angle`, `neurosurgery` enterfromstand / exittostand) translate it up to
-   0.30 m vertically and 1.0 m forward (scan of all 1,434 vanilla first-person clips, 27 Nov).
-3. That a DynamicIdle plays a clip longer than the vanilla one (P1b).
-4. The first-person retarget in the game (camera-relative shoulders move COM up to 0.34 m in P1a and 0.84 m in P1b,
-   where the pickup kneels).
+## 5. Probe P2: Pip-Boy mode [built, not run]
+
+Cause (offline, `D:\FO4SF-Owner-Tests\fp-anim\P2-diagnosis.md`) [measured]: Fallout 4's Pip-Boy clips translate
+`LArm_Collarbone` 0.205 m and `RArm_Collarbone` 0.201 m from rest (shoulder joints 0.36 -> 0.71 m apart). The retarget
+copies rotations only, so Starfield's shoulders stay 0.24 m apart; the shoulder-centre fit matches the midpoint only,
+and the wrist IK reaches almost straight forward to Fallout 4's 0.49 m wrist spot: the elbow lands at eye level 0.26 m
+in front of the lens, the forearm 18 deg off the view axis, the device hidden behind the upper arm. In the kneel the
+collarbones barely move, which is why it looked right.
+
+Fix [built]: `FirstPersonRetargeter(pipboy=PipboyMode...)`, opt-in (module doc of `fp_retarget`, rules a-e). Per frame
+sigma = smoothstep(|RArm_Collarbone translation - rest| / 0.201); in proportion to sigma the body (COM, spine, neck,
+head, clavicles) takes Starfield's vanilla examine-watch hold against the camera (frame 90), the shoulder centre sits at
+Starfield's own place, the left wrist target is scaled about the lens to Starfield's 0.235 m (s = 0.4748), the left
+elbow bends toward the vanilla side (`two_bone_ik_pole`), the right hand keeps Fallout 4's offset from the left, and no
+wrist target comes nearer than 0.20 m to its shoulder (`keep_reach`, pushed out along its lens ray; without it the lower
+folds the arm flat onto the shoulder and the elbow jumps up to 0.4 m a frame, out of view). With sigma = 0 the solver
+is P1's exactly. `ease_ends` mixes the first and last frames with the vanilla frame 0 (smoothstep, per bone in
+parent-local space), so the clip starts and ends on it.
+
+`scripts/probes/stage_fp_p2.py` (uses `stage_fp_p1.build` with P2 hooks) writes `P2a` (`FO4SF_P2aPipboyRaise.esm`, 166
+frames, ease 6 in / 8 out) and `P2b` (`FO4SF_P2bPipboyPickup.esm`, 602 frames, ease 15 in / 8 out); batch files
+`pp2a`/`pp2as`/`pp2ar`, `pp2b`/`pp2bs`/`pp2br`. Every P1/P2 variant lists the others as conflicts (P1's staged
+probe.json lists only P1's).
+
+Pip-Boy device in camera space (Starfield `L_Wrist_Twist2`, Fallout 4 `PipboyBone`; distance, angle off the view
+axis, right / up) [measured on the read-back clips]:
+
+| | distance | off axis | right | up |
+|---|---|---|---|---|
+| Fallout 4 pipboyIdle | 0.500 m | 9.9 deg | +7.3 cm | -4.5 cm |
+| Starfield vanilla examine-watch hold (f60-130) | 0.242 m | 12.1 deg | -2.7 cm | -4.3 cm |
+| P1a hold | 0.468 m | 12.2 deg | | |
+| P2a hold (f19-144), P2b standing (f550-580) | 0.234 / 0.233 m | 7.3 / 7.9 deg | +1.1 cm | -2.8 / -3.0 cm |
+
+P2 hold: forearm 93 deg to the view axis (P1: 18), elbow (-0.195, 0.243, -0.066) (vanilla (-0.236, 0.24, -0.074)),
+screen turned 4 deg from vanilla's hold, upper arm never nearer than 0.272 m to the lens (P2a). The P2b kneel
+(frames 15-520) equals P1b. Remaining: right-arm IK misses of 2-3 cm in the ease-in and at P2a f156 / P2b f592 (out of
+view); a 161 deg parent-local turn of the left wrist at P2a f159 (P2b f595) while the forearm swings out of view.
+
+## 6. Not proven
+
+1. ~~That a plugin-archive override of a first-person DynamicIdle clip is read~~: read (P1, 27 Nov).
+2. ~~That the view follows the clip's Camera bone~~: rotation and translation both apply (P1b kneel stills; see
+   P2-diagnosis.md section 4).
+3. That a DynamicIdle plays a clip longer than the vanilla one: P1b's stills reach its standing part (about 18 s), so
+   it plays past 5.5 s; the full length was not timed.
+4. The P2 Pip-Boy mode in game: hold distance (0.235 m may read too close or too large), the raise and lower with eased
+   ends, and P2b's 15-frame ease from standing into the kneeling start (the view moves about 0.7 m in 0.5 s).
 5. Device travel off the wrist during the pickup (no keyable carrier: candidates L_AnimObject1-3, AnimObjectA-D,
    L_Arm, or a separate device object).
 6. Fallout 4's clip events (`UIPipBoyAccessUp/Down` sounds, `pipboyClamp`, `BootUp`, `pipboyIdleRoot`) are listed in

@@ -27,6 +27,25 @@ player sees is the arms against the view, so this module places the body relativ
 The .af offset rule of the human rigs (q = q_bind q_off, t = t_bind + t_off; also measured on the first-person rig,
 L_HandIk on L_Wrist within 0.4 mm) is human_retarget.blocks_for / local_from_offsets.
 
+Pip-Boy mode (P2, opt-in: `pipboy=PipboyMode(...)`). In game P1 showed the standing Pip-Boy hold with the left upper
+arm across the lower view. Cause (offline, P2-diagnosis.md): Fallout 4's Pip-Boy clips TRANSLATE both collarbones about
+0.20 m outwards (shoulder span 0.36 -> 0.71 m); a rotation-only retarget drops that stretch, the shoulder-centre fit
+keeps only the midpoint, and the IK then reaches almost straight forward from a narrow shoulder to Fallout 4's 0.49 m
+wrist spot, the elbow ending at eye level 0.26 m in front of the lens. Per frame, with a weight sigma =
+smoothstep(|RArm_Collarbone translation - rest| / 0.201) (0 in the kneel, 1 in the standing hold):
+  a. body (COM, spine, neck, head, clavicles) rotations slerp toward Starfield's vanilla hold pose relative to the
+     camera, and the shoulder-centre target lerps toward Starfield's own place against the camera;
+  b. left wrist target = camera + s k_arm (FO4 hand - FO4 camera), s = lerp(1, hold_scale, sigma): Fallout 4's screen
+     direction at Starfield's hold distance;
+  c. left elbow bends toward lerp(current elbow, shoulder + vanilla shoulder->elbow, sigma) (`two_bone_ik_pole`);
+  d. right wrist target = lerp(k_arm FO4 right hand, left target + k_arm (FO4 right - FO4 left), sigma);
+  e. each wrist target is kept at least min_reach_m from its shoulder by pushing it out along its lens ray
+     (`keep_reach`; same place on screen): in pipboyDown the collarbones are still stretched (sigma 1) while the hand
+     drops, and the hold scale would pull the target onto the shoulder (P2a frame 156: 5 cm), folding the arm flat
+     so the elbow jumps up to 0.4 m per frame. P2 uses 0.20 m; the hold (0.36 m left, 0.26 m right) is untouched.
+With sigma = 0 every step is the P1 solver unchanged. `ease_ends` mixes the clip's first and last frames with the
+vanilla frame 0 so the idle starts and ends on it.
+
 Pure Python.
 """
 from __future__ import annotations
@@ -112,6 +131,112 @@ def _scale(v, s):
     return tuple(x * s for x in v)
 
 
+def _lerp(a, b, w):
+    return tuple(x + (y - x) * w for x, y in zip(a, b))
+
+
+def smoothstep(x: float) -> float:
+    x = max(0.0, min(1.0, x))
+    return x * x * (3.0 - 2.0 * x)
+
+
+def cam_to_model(cam_q, v) -> tuple:
+    """A camera-space (right, forward, up) offset as a model-space offset (inverse of camera_space's axes: camera
+    local +X right, +Y up, -Z forward)."""
+    return aa.q_rotate(cam_q, (v[0], v[2], -v[1]))
+
+
+def two_bone_ik_pole(hip, knee, ankle, target, pole_point, pole_fallback=(0.0, 0.0, 1.0)):
+    """hrt.two_bone_ik with the bend plane taken from `pole_point` (a point the knee should lean toward) instead of
+    the given knee; the segment lengths still come from hip-knee-ankle. With pole_point == knee it is
+    hrt.two_bone_ik. Returns (new knee, reached ankle, distance that could not be reached)."""
+    a = math.dist(hip, knee)
+    b = math.dist(knee, ankle)
+    to = _sub(target, hip)
+    d_want = math.sqrt(sum(x * x for x in to))
+    if d_want < 1e-9:
+        return knee, ankle, 0.0
+    d = min(max(d_want, abs(a - b) + 1e-6), a + b - 1e-6)
+    u = _scale(to, 1.0 / d_want)
+    kv = _sub(pole_point, hip)
+    pole = _sub(kv, _scale(u, sum(x * y for x, y in zip(kv, u))))
+    if sum(x * x for x in pole) < 1e-12:
+        pole = _sub(pole_fallback, _scale(u, sum(x * y for x, y in zip(pole_fallback, u))))
+    pole = _scale(pole, 1.0 / math.sqrt(sum(x * x for x in pole)))
+    cos_a = max(-1.0, min(1.0, (a * a + d * d - b * b) / (2 * a * d)))
+    sin_a = math.sqrt(max(0.0, 1.0 - cos_a * cos_a))
+    new_knee = _add(hip, _add(_scale(u, a * cos_a), _scale(pole, a * sin_a)))
+    return new_knee, _add(hip, _scale(u, d)), abs(d_want - d)
+
+
+# Starfield bones whose camera-relative rotation Pip-Boy mode takes from the vanilla hold.
+BODY_SF = ("COM", "C_Spine", "C_Spine1", "C_Spine2", "C_Chest", "C_Neck", "C_Neck1", "C_Head", "L_Clavicle",
+           "R_Clavicle")
+
+
+@dataclass
+class PipboyMode:
+    """Pip-Boy-mode constants (module doc, steps a-d), all relative to Starfield's camera.
+
+    body_cam: {Starfield bone: model rotation relative to the camera rotation, q_cam^-1 q_bone};
+    shoulder_centre_cam / elbow_offset_cam: camera-space (right, forward, up) metres of the L/R_Biceps mid point and of
+    L_Biceps -> L_Forearm; hold_scale: s at sigma = 1 (Starfield hold distance / k_arm x Fallout 4 hold distance);
+    stretch_bone / stretch_full_m: the Fallout 4 bone whose parent-local translation from rest gives sigma."""
+    body_cam: Dict[str, tuple]
+    shoulder_centre_cam: tuple
+    elbow_offset_cam: tuple
+    hold_scale: float
+    stretch_bone: str = "RArm_Collarbone"
+    stretch_full_m: float = 0.201
+    min_reach_m: float = 0.0       # (e) 0 = off; see keep_reach
+
+    @classmethod
+    def from_vanilla(cls, sf: Skel, body_frame, elbow_frames, hold_scale: float, **kw) -> "PipboyMode":
+        """From Starfield parent-local frames of the vanilla examine-watch: body and shoulder centre from `body_frame`
+        (P2: frame 90), the shoulder->elbow offset as the mean over `elbow_frames` (P2: frames 60-130)."""
+        six = sf.index()
+        cam = six["Camera"]
+        w = world_of(sf.parents, body_frame)
+        inv = aa.q_conj(w[cam][1])
+        body = {b: aa.q_norm(aa.q_mul(inv, w[six[b]][1])) for b in BODY_SF}
+        sh = _mid(camera_space(w, cam, six["L_Biceps"]), camera_space(w, cam, six["R_Biceps"]))
+        offs = []
+        for fr in elbow_frames:
+            ew = world_of(sf.parents, fr)
+            offs.append(_sub(camera_space(ew, cam, six["L_Forearm"]), camera_space(ew, cam, six["L_Biceps"])))
+        if not offs:
+            raise RetargetError("PipboyMode.from_vanilla needs elbow frames")
+        el = tuple(sum(o[i] for o in offs) / len(offs) for i in range(3))
+        return cls(body, sh, el, hold_scale, **kw)
+
+    def summary(self) -> dict:
+        return {"shoulder_centre_cam_m": [round(x, 4) for x in self.shoulder_centre_cam],
+                "elbow_offset_cam_m": [round(x, 4) for x in self.elbow_offset_cam],
+                "hold_scale": round(self.hold_scale, 5), "stretch_bone": self.stretch_bone,
+                "stretch_full_m": self.stretch_full_m, "min_reach_m": self.min_reach_m,
+                "body_bones": sorted(self.body_cam)}
+
+
+def keep_reach(cam_t, target, shoulder, r_min: float) -> tuple:
+    """`target` pushed outward along the lens ray (camera -> target) until it is at least r_min from `shoulder`; the
+    point keeps its place on screen and only gets farther away. Unchanged when it is far enough already (or r_min <= 0).
+    P2: while Fallout 4's hand drops in pipboyDown with the collarbones still stretched, the hold scale about the lens
+    pulls the wrist target onto the shoulder; a fully folded two-bone chain has no stable bend plane and the elbow
+    jumps from frame to frame."""
+    if r_min <= 0 or math.dist(target, shoulder) >= r_min:
+        return tuple(target)
+    u = _sub(target, cam_t)
+    n = math.sqrt(sum(x * x for x in u))
+    if n < 1e-9:
+        return tuple(target)
+    u = _scale(u, 1.0 / n)
+    c = _sub(shoulder, cam_t)
+    b = sum(x * y for x, y in zip(u, c))
+    disc = b * b - sum(x * x for x in c) + r_min * r_min
+    lam = b + math.sqrt(max(0.0, disc))
+    return _add(cam_t, _scale(u, max(lam, n)))
+
+
 def landmark_constants(fo4: Skel, sf: Skel, pairs: Sequence[Pair]) -> Tuple[Dict[str, tuple], Dict[str, tuple]]:
     """(c_fo4, c_sf) of human_retarget.Retargeter.prepare (C = W_rest^-1 F_rest per pair) without its hip and leg
     set-up. Raises RetargetError naming bones a skeleton lacks."""
@@ -168,6 +293,7 @@ class FirstPersonRetargeter:
     arm_ik: bool = True
     place_shoulders: bool = True
     camera_translation: bool = True
+    pipboy: Optional[PipboyMode] = None
     # filled by prepare()
     rt: Optional[hrt.Retargeter] = None
     k_arm: float = 1.0
@@ -178,6 +304,7 @@ class FirstPersonRetargeter:
     fo4_cam_rest: tuple = (0.0, 0.0, 0.0)
     sf_cam_base: tuple = (0.0, 0.0, 0.0)
     stats: Dict[str, List[float]] = field(default_factory=dict)
+    stretch_rest: tuple = (0.0, 0.0, 0.0)
 
     def base_frame(self) -> List[tuple]:
         return [tuple(self.base.get(n, self.sf.rest[i])) for i, n in enumerate(self.sf.names)]
@@ -215,8 +342,26 @@ class FirstPersonRetargeter:
                                for c, (t, q) in self.attach_offsets.items()},
             "arm_ik": self.arm_ik, "place_shoulders": self.place_shoulders,
             "camera_translation": self.camera_translation}
-        self.stats = {"ik_miss_m": [], "shoulder_shift_m": [], "wrist_error_m": []}
+        if self.pipboy is not None:
+            mapped = {p.sf for p in self.pairs}
+            bad = [b for b in self.pipboy.body_cam if b not in mapped or b not in six]
+            if self.pipboy.stretch_bone not in fix:
+                bad.append(self.pipboy.stretch_bone)
+            if bad:
+                raise RetargetError(f"Pip-Boy mode names bones the map or the skeletons lack: {bad}")
+            if self.pipboy.stretch_full_m <= 0 or self.pipboy.hold_scale <= 0:
+                raise RetargetError("Pip-Boy mode needs stretch_full_m > 0 and hold_scale > 0")
+            self.stretch_rest = tuple(self.fo4.rest[fix[self.pipboy.stretch_bone]][0])
+            self.report["pipboy"] = self.pipboy.summary()
+        self.stats = {"ik_miss_m": [], "shoulder_shift_m": [], "wrist_error_m": [], "sigma": []}
         return self
+
+    def pipboy_weight(self, fo4_local) -> float:
+        """sigma of one Fallout 4 frame (parent-local): 0 without Pip-Boy mode."""
+        if self.pipboy is None:
+            return 0.0
+        t = fo4_local[self.fo4.index()[self.pipboy.stretch_bone]][0]
+        return smoothstep(math.dist(t, self.stretch_rest) / self.pipboy.stretch_full_m)
 
     # ---------------------------------------------------------------------------------------------------- one frame
     def camera_sf(self, fo4_world) -> tuple:
@@ -239,9 +384,18 @@ class FirstPersonRetargeter:
             raise RetargetError("prepare() first")
         sf, fo4 = self.sf, self.fo4
         six, fix = sf.index(), fo4.index()
+        sigma = self.pipboy_weight(fo4_local)
+        self.stats["sigma"].append(sigma)
         fw = world_of(fo4.parents, fo4_local)
         target = self.rt.target_world_rotations(fw)
         cam_t, cam_q = self.camera_sf(fw)
+        if sigma > 0:                                   # (a) Starfield's own body against the camera
+            for b, rel in self.pipboy.body_cam.items():
+                want_q = aa.q_norm(aa.q_mul(cam_q, rel))
+                q0 = aa.q_norm(target[b])
+                if aa.q_dot(q0, want_q) < 0:
+                    want_q = tuple(-v for v in want_q)
+                target[b] = aa.q_norm(aa.q_slerp(q0, want_q, sigma))
         fo4_cam_t = fw[fix["Camera"]][0]
         frame = self.base_frame()
         world: List[Optional[tuple]] = [None] * len(frame)
@@ -259,6 +413,8 @@ class FirstPersonRetargeter:
         if self.place_shoulders:
             have = _mid(world[six[SHOULDERS_SF[0]]][0], world[six[SHOULDERS_SF[1]]][0])
             want = self.map_point(_mid(fw[fix[SHOULDERS_FO4[0]]][0], fw[fix[SHOULDERS_FO4[1]]][0]), fo4_cam_t, cam_t)
+            if sigma > 0:
+                want = _lerp(want, _add(cam_t, cam_to_model(cam_q, self.pipboy.shoulder_centre_cam)), sigma)
             ci = six["COM"]
             p = sf.parents[ci]
             pq = hrt.IDENTITY if p < 0 else world[p][1]
@@ -268,13 +424,26 @@ class FirstPersonRetargeter:
             world = world_of(sf.parents, frame)
         if self.arm_ik:
             rots = {}
-            wants = {}
+            wants = {a[0]: self.map_point(fw[fix[a[4]]][0], fo4_cam_t, cam_t) for a in ARMS_SF}
+            if sigma > 0:                                   # (b) and (d): Starfield's hold distance, FO4's screen layout
+                pL, pR = wants["L"], wants["R"]
+                tL = _lerp(pL, _add(cam_t, _scale(_sub(pL, cam_t), self.pipboy.hold_scale)), sigma)
+                r = self.pipboy.min_reach_m          # (e) never fold an arm onto its shoulder
+                tL = _lerp(tL, keep_reach(cam_t, tL, world[six["L_Biceps"]][0], r), sigma)
+                tR = _lerp(pR, _add(tL, _sub(pR, pL)), sigma)
+                tR = _lerp(tR, keep_reach(cam_t, tR, world[six["R_Biceps"]][0], r), sigma)
+                wants = {"L": tL, "R": tR}
+            wrist_wants = {}
             for side, bic, fore, wri, fo4_hand in ARMS_SF:
                 sh, el, wr = world[six[bic]][0], world[six[fore]][0], world[six[wri]][0]
-                want_t = self.map_point(fw[fix[fo4_hand]][0], fo4_cam_t, cam_t)
-                wants[wri] = want_t
+                want_t = wants[side]
+                wrist_wants[wri] = want_t
                 pole = aa.q_rotate(cam_q, (0.0, 0.0, 1.0))          # fallback only: below the view
-                new_el, reached, miss = hrt.two_bone_ik(sh, el, wr, want_t, pole)
+                if sigma > 0 and side == "L":           # (c) the elbow out to the left, as vanilla holds it
+                    pole_pt = _lerp(el, _add(sh, cam_to_model(cam_q, self.pipboy.elbow_offset_cam)), sigma)
+                    new_el, reached, miss = two_bone_ik_pole(sh, el, wr, want_t, pole_pt, pole)
+                else:
+                    new_el, reached, miss = hrt.two_bone_ik(sh, el, wr, want_t, pole)
                 self.stats["ik_miss_m"].append(miss)
                 r1 = hrt.quat_between(_sub(el, sh), _sub(new_el, sh))
                 wb = aa.q_mul(r1, world[six[bic]][1])
@@ -285,7 +454,7 @@ class FirstPersonRetargeter:
                 rots[wri] = target.get(wri, world[six[wri]][1])
             frame = hrt.set_world_rotations(sf, frame, rots)
             world = world_of(sf.parents, frame)
-            for wri, want_t in wants.items():
+            for wri, want_t in wrist_wants.items():
                 self.stats["wrist_error_m"].append(math.dist(world[six[wri]][0], want_t))
         if self.hold_world:
             frame = hrt.set_world_rotations(sf, frame, self.hold_world)
@@ -295,6 +464,51 @@ class FirstPersonRetargeter:
 
     def retarget(self, fo4_frames) -> List[List[tuple]]:
         return [self.pose(fr) for fr in fo4_frames]
+
+    def ease_ends(self, frames, pose0, n_in: int, n_out: int) -> List[List[tuple]]:
+        """ease_ends (module function) and then the helpers put back on their wrists and DirectAt on its held
+        rotation, so a mixed frame keeps the rig's attachments."""
+        out = ease_ends(frames, pose0, n_in, n_out)
+        res = []
+        for fr in out:
+            if self.hold_world:
+                fr = hrt.set_world_rotations(self.sf, fr, self.hold_world)
+            for c, w in ATTACH:
+                fr = hrt.attach_to([fr], self.sf, c, w, self.attach_offsets[c])[0]
+            res.append(fr)
+        return res
+
+
+def ease_weights(n: int, n_in: int, n_out: int) -> List[float]:
+    """Per-frame weight of the clip against the ease pose: min(smoothstep(j / n_in), smoothstep((n-1-j) / n_out)),
+    a stretch of 0 left out (weight 1). Frame 0 is 0 when n_in > 0, frame n-1 is 0 when n_out > 0."""
+    if n_in < 0 or n_out < 0 or n_in + n_out > n:
+        raise RetargetError(f"cannot ease {n_in} + {n_out} frames of a {n}-frame clip")
+    return [min(smoothstep(j / n_in) if n_in else 1.0, smoothstep((n - 1 - j) / n_out) if n_out else 1.0)
+            for j in range(n)]
+
+
+def ease_ends(frames, pose0, n_in: int, n_out: int) -> List[List[tuple]]:
+    """Frames mixed with `pose0` (parent-local, same skeleton) per bone in parent-local space: translations lerp,
+    rotations slerp, weight ease_weights (COM and Camera included). The clip then starts and ends exactly on pose0, so
+    an idle that blends from and back to the vanilla frame 0 has no step to cover."""
+    if not frames:
+        raise RetargetError("ease_ends needs frames")
+    if len(pose0) != len(frames[0]):
+        raise RetargetError("ease pose on a different skeleton")
+    out = []
+    for fr, w in zip(frames, ease_weights(len(frames), n_in, n_out)):
+        if w >= 1.0:
+            out.append(list(fr))
+            continue
+        row = []
+        for (t0, q0), (t1, q1) in zip(pose0, fr):
+            q0, q1 = aa.q_norm(q0), aa.q_norm(q1)
+            if aa.q_dot(q0, q1) < 0:
+                q1 = tuple(-v for v in q1)
+            row.append((_lerp(t0, t1, w), aa.q_norm(aa.q_slerp(q0, q1, w))))
+        out.append(row)
+    return out
 
 
 # ================================================================================================= clip sequences
