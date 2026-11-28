@@ -22,6 +22,8 @@ static class Program
             string? sfData = null;
             string? mapMarkers = null;
             string? repoRoot = null;
+            string? pluginsTxt = null;
+            string? sfseDir = null;
 
             for (int i = offset; i < args.Length; i++)
             {
@@ -35,6 +37,12 @@ static class Program
                         break;
                     case "--repo-root" when i + 1 < args.Length:
                         repoRoot = args[++i];
+                        break;
+                    case "--plugins-txt" when i + 1 < args.Length:
+                        pluginsTxt = args[++i];
+                        break;
+                    case "--sfse-dir" when i + 1 < args.Length:
+                        sfseDir = args[++i];
                         break;
                     case "--help" or "-h":
                         return Usage();
@@ -55,15 +63,21 @@ static class Program
             string outJson = positional[2];
 
             repoRoot ??= DetectGitRoot(Directory.GetCurrentDirectory());
-            var report = BundleAuditor.Run(bundleDir, portEsm, outJson, sfData, mapMarkers, repoRoot);
+            var report = BundleAuditor.Run(bundleDir, portEsm, outJson, sfData, mapMarkers, repoRoot, pluginsTxt, sfseDir);
 
             string? outDir = Path.GetDirectoryName(Path.GetFullPath(outJson));
             if (!string.IsNullOrEmpty(outDir)) Directory.CreateDirectory(outDir);
             File.WriteAllText(outJson, JsonSerializer.Serialize(report, JsonOpts));
             Console.WriteLine($"audit-bundle wrote {outJson} ({new FileInfo(outJson).Length:N0} bytes): " +
-                              $"plugins={report.LoadOrder.Count}, official_overrides={report.Overrides.OfficialOverrideCount}, " +
+                              $"load_order_source={report.LoadOrderSource}, plugins={report.LoadOrder.Count}, " +
+                              $"official_overrides={report.Overrides.OfficialOverrideCount}, " +
                               $"shared={report.SharedRecords.AllSharedCount}, flagged_bindings={report.ScriptBindings.FlaggedBindings.Count}, " +
-                              $"persistent={report.PersistentReferences.TotalPersistentRefs}, official_lscr={report.StarfieldLeftovers.OfficialLscrTotal}");
+                              $"unbound_auto={report.ScriptBindings.UnboundAutoPropertyCount}, " +
+                              $"unresolved_getform={report.ScriptBindings.UnresolvedGetFormCount}, " +
+                              $"persistent_distinct={report.PersistentReferences.TotalPersistentRefs}, " +
+                              $"installed_pex={report.InstalledScripts.PexCount}, sfse_files={report.SfsePlugins.Count}, " +
+                              $"official_lscr={report.StarfieldLeftovers.OfficialLscrTotal}, " +
+                              $"official_sge={report.UnpromptedExecution.OfficialSgeQuestTotal}");
             return 0;
         }
         catch (Exception ex)
@@ -86,7 +100,7 @@ static class Program
     private static int Usage()
     {
         Console.Error.WriteLine(
-            "usage: AuditBundle [audit-bundle] <bundle-dir> <port-esm> <out.json> [--sf-data <dir>] [--map-markers <esm>] [--repo-root <dir>]\n" +
+            "usage: AuditBundle [audit-bundle] <bundle-dir> <port-esm> <out.json> [--sf-data <dir>] [--map-markers <esm>] [--repo-root <dir>] [--plugins-txt <file>] [--sfse-dir <dir>]\n" +
             "       AuditBundle selftest <scratch-dir>");
         return 2;
     }
