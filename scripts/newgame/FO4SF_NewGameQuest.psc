@@ -2033,6 +2033,19 @@ Function Surface(Actor player)
  footprint via shared FO4SF_Placement helper; FinishSurface SetPositions into 04000CF0 under held plain-black fade.}
     ReadH00SuspectsOnce()
     ObjectReference anchor = Game.GetFormFromFile(ExitAnchorId, CorePlugin) as ObjectReference
+    if liftPairTransferPending || liftPairTransferred
+        ; D-LIFT-18 exit-target probe (29 Nov, test build on candidate 2h-5): the lift ride's own move, its first attempt
+        ; and its "moving again" retry, goes to FO4TerrainCore.esm 0x0A773F instead of ExitAnchorId (0x0A775B). 0x0A773F is
+        ; the exterior arrival marker of load door FO4 0002C087 (FO4Core_door_01d931_fallout4): an XMarker, persistent, in
+        ; FO4Core_Commonwealth's persistent cell at raw (267.92, 888.81, 16.43), outside the merged footprint, held by no
+        ; quest. Every other caller of Surface and every fallback leg keeps ExitAnchorId, and so does this ride when the
+        ; probe marker does not resolve.
+        ObjectReference probeAnchor = Game.GetFormFromFile(0x0A773F, CorePlugin) as ObjectReference
+        Trace("surface probe_target rule=D-LIFT-18 target=" + CorePlugin + ":0A773F ref=" + probeAnchor + " replaces=" + anchor)
+        if probeAnchor != None
+            anchor = probeAnchor
+        endif
+    endif
     if anchor == None
         Trace("exit anchor " + CorePlugin + ":" + ExitAnchorId + " does not resolve")
         if LiftId > 0
