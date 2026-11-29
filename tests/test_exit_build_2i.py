@@ -722,6 +722,103 @@ class CogRiseTests(unittest.TestCase):
         self.assertIs(ns["EnsureSurfaceLiftCog"](player), env.surface_cog)
         self.assertNotIn((0x0A775B, "FO4TerrainCore.esm"), asked)
 
+    def test_cog_is_found_when_exit_target_reports_static_authored_world_instead_of_live_planet(self):
+        # FL-13 regression for candidate 2i Repair 1 (s4-run30..33 vs s4-run26..28):
+        # 0x0A773F is an unmoved persistent ref (cell 04001805) held by no quest, so in game it reports the static
+        # authored worldspace while the player and loaded non-persistent Sanctuary workbench 0x005C50 live in the
+        # active MarsPlanetWorld instance. 0x0A775B must still never be read.
+        env = self._build_env()
+        ns, player = env.ns, env.player
+        live_world = env.surface_world
+        authored_world = object()
+        other_planet = object()
+
+        exit_target = exit_arrival.Reference(authored_world, (267.923, 888.8103, 16.4306), form_id=0x030A773F)
+        exit_target.cell = SimpleNamespace(GetFormID=lambda: 0x03001805)
+        map_marker = exit_arrival.Reference(None, (-1275.31, 1305.28, 127.21), form_id=0x030A775B)
+        bench_world = [live_world]
+        bench_ref = SimpleNamespace(GetWorldSpace=lambda: bench_world[0])
+        bench_loaded = [True]
+        asked = []
+        base_get_form = ns["Game"].GetFormFromFile
+
+        def get_form(fid, plg):
+            asked.append((fid, plg))
+            if plg == "FO4TerrainCore.esm" and fid == 0x0A775B:
+                return map_marker
+            if plg == "FO4TerrainCore.esm" and fid == 0x0A773F:
+                return exit_target
+            if plg == "FO4TerrainCore.esm" and fid == 0x005C50:
+                return bench_ref if bench_loaded[0] else None
+            return base_get_form(fid, plg)
+
+        ns["Game"].GetFormFromFile = get_form
+
+        # 1. Locked session / post-arrival where arrivalWorld is None and 0x005C50 is loaded in live_world,
+        #    while 0x0A773F reports authored_world (s4-run26/27 tick 1): ResolveHostWorld returns live_world.
+        ns["arrivalWorld"] = None
+        player.interior = False
+        player.world = live_world
+        player.pos = PAD
+        self.assertIs(ns["ResolveHostWorld"](), live_world)
+        self.assertIs(ns["EnsureSurfaceLiftCog"](player), env.surface_cog)
+        self.assertNotIn((0x0A775B, "FO4TerrainCore.esm"), asked)
+
+        # 2. Fresh arrival right after FinishSurface where 0x005C50 is unloaded (None), arrivalWorld is live_world,
+        #    and 0x0A773F still reports authored_world: EnsureSurfaceLiftCog still finds the cog.
+        bench_loaded[0] = False
+        ns["arrivalWorld"] = live_world
+        ns["SetPairSurfaceCog"]("fo4.vault111_exit", None)
+        ns["SetPairCogLogged"]("fo4.vault111_exit", False)
+        self.assertIs(ns["ResolveHostWorld"](), live_world)
+        self.assertIs(ns["EnsureSurfaceLiftCog"](player), env.surface_cog)
+        self.assertNotIn((0x0A775B, "FO4TerrainCore.esm"), asked)
+
+        # 3. Negative guard: player in another worldspace must not resolve the cog even when arrivalWorld == live_world.
+        player.world = other_planet
+        self.assertIsNone(ns["EnsureSurfaceLiftCog"](player))
+
+        # 4. Full ride_up flow: MoveTo(0x0A773F) lands player in live_world while 0x0A773F.GetWorldSpace() stays
+        #    authored_world and 0x005C50 is unloaded; wait_3d finds the cog on tick 1 and starts the rise.
+        env = self._build_env()
+        ns, player = env.ns, env.player
+        live_world = env.surface_world
+        bench_loaded[0] = False
+        base_get_form2 = ns["Game"].GetFormFromFile
+
+        def get_form2(fid, plg):
+            if plg == "FO4TerrainCore.esm" and fid == 0x0A775B:
+                return map_marker
+            if plg == "FO4TerrainCore.esm" and fid == 0x0A773F:
+                return exit_target
+            if plg == "FO4TerrainCore.esm" and fid == 0x005C50:
+                return None
+            return base_get_form2(fid, plg)
+
+        ns["Game"].GetFormFromFile = get_form2
+        orig_move_to = player.MoveTo
+
+        def move_to_live(target, dx=0.0, dy=0.0, dz=0.0, match_rot=False, match_dead=False):
+            orig_move_to(target, dx, dy, dz, match_rot, match_dead)
+            if target is exit_target:
+                player.world = live_world
+
+        player.MoveTo = move_to_live
+        self.assertTrue(ns["StartPairedLiftRide"](player, False))
+        env.now[0] += 9.8
+        player.pos = (-77.742, -3.958, -1.751 + 21.6)
+        ns["AnimEvent"](env.interior_lift, "Done")
+        ns["CheckPairedLiftRide"](player)
+        env.now[0] += 0.3
+        ns["FinishSurface"](player)
+        if ns["surfaceCogWaiting3D"]:
+            env.now[0] += 3.1
+            ns["CheckLanding"](player)
+        self.assertTrue(any(t.startswith("lift_pair surface_cog ready ") for t in env.traces), env.traces)
+        self.assertTrue(any(t.lower() == "lift_pair surface_cog wait_3d n=1 loaded=true" for t in env.traces), env.traces)
+        self.assertFalse(any("reason=not_loaded" in t for t in env.traces), env.traces)
+        self.assertTrue(ns["surfaceCogRising"])
+
 
 if __name__ == "__main__":
     unittest.main()

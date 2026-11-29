@@ -2788,21 +2788,26 @@ Function TriggerVaultPickupAutosave(int stageNum)
 EndFunction
 
 WorldSpace Function ResolveHostWorld()
-{Task 1i (#858 F7): Resolve live host exterior worldspace dynamically. Candidate 2i fix 2: read from the exit target
- (ExitTargetRef, FO4TerrainCore.esm 0x0A773F, persistent, held by no quest) FIRST, using Sanctuary workbench (0x005C50,
- flags=0x0) only as secondary fallback. 0x0A775B is the Vault 111 map marker only (D-LIFT-18, fix 1).}
-    ObjectReference anchor = ExitTargetRef()
-    if anchor != None
-        WorldSpace aws = anchor.GetWorldSpace()
-        if aws != None
-            return aws
-        endif
-    endif
+{Task 1i (#858 F7), repaired in candidate 2i Repair 1: Resolve live host exterior worldspace dynamically without reading
+ 0x0A775B (D-LIFT-18). Sanctuary workbench (0x005C50, flags=0x0, exterior cell 0x04000D30) FIRST: when its cell is
+ loaded it returns the live overlay worldspace (as on tick 1 of s4-run26/27). Second: arrivalWorld recorded from
+ player.GetWorldSpace() on surface arrival (FinishSurface / CheckReturnLift). Third: ExitTargetRef() (0x0A773F,
+ persistent in 0x04001805, held by no quest) only as last fallback when both 0x005C50 and arrivalWorld are None.}
     ObjectReference benchRef = Game.GetFormFromFile(0x005C50, CorePlugin) as ObjectReference
     if benchRef != None
         WorldSpace bws = benchRef.GetWorldSpace()
         if bws != None
             return bws
+        endif
+    endif
+    if arrivalWorld != None
+        return arrivalWorld
+    endif
+    ObjectReference anchor = ExitTargetRef()
+    if anchor != None
+        WorldSpace aws = anchor.GetWorldSpace()
+        if aws != None
+            return aws
         endif
     endif
     return None

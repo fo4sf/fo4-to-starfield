@@ -3852,7 +3852,7 @@ class Round12Task1bAnd1iTests(unittest.TestCase):
             "vaultPodAutosaved, vaultSavingRelocked, vaultRecoveryTriggered, vaultPodAutosaveSkips, "
             "deathReloadPlainBlackActive, loadHookRegistered, dyingHookRegistered, "
             "h00SuspectsRead, rideActive, rideDone, rideTransferred, ridingLift, ridingCell, "
-            "surfaceMovedAt, surfaceMoves, surfaceSets, asked, "
+            "surfaceMovedAt, surfaceMoves, surfaceSets, asked, arrivalWorld, "
             "returnSurfacePending, returnVaultAsked, returnSurfaceWaitTicks, returnSurfaceTries"
         )
         compiled = compile(translated_functions(wrapped, funcs, vars_csv), PSC, "exec")
@@ -3863,8 +3863,10 @@ class Round12Task1bAnd1iTests(unittest.TestCase):
             moves, sets, angles, restores = [], [], [], []
             cur_stage = [initial_stage]
             allow_anchor = [True]
+            allow_bench = [True]
             health_av = object()
             bench_ws = object()
+            arrival_ws = object()
             anchor_ws = object()
             bench_ref = SimpleNamespace(GetWorldSpace=lambda: bench_ws)
             exit_ref = SimpleNamespace(GetWorldSpace=lambda: anchor_ws)
@@ -3888,7 +3890,7 @@ class Round12Task1bAnd1iTests(unittest.TestCase):
                     return health_av
                 if (fid, plg) == (0x805, "FO4Port.esm"):
                     return vault_anchor
-                if (fid, plg) == (0x005C50, "FO4TerrainCore.esm"):
+                if (fid, plg) == (0x005C50, "FO4TerrainCore.esm") and allow_bench[0]:
                     return bench_ref
                 if (fid, plg) == (0x0A773F, "FO4TerrainCore.esm") and allow_anchor[0]:
                     return exit_ref                    # candidate 2i fix 2: the exit target, held by no quest
@@ -3913,7 +3915,7 @@ class Round12Task1bAnd1iTests(unittest.TestCase):
                 ticks=0, looksSetStage20=False,
                 LogName="fo4sf_newgame",
                 h00SuspectsRead=False, rideActive=False, rideDone=False, rideTransferred=False, rideFadeStarted=False,
-                ridingLift=None, ridingCell=None, surfaceMovedAt=0.0, surfaceMoves=0, surfaceSets=0,
+                ridingLift=None, ridingCell=None, surfaceMovedAt=0.0, surfaceMoves=0, surfaceSets=0, arrivalWorld=None,
                 asked=False, returnSurfacePending=False, returnVaultAsked=False,
                 returnSurfaceWaitTicks=0, returnSurfaceTries=0, exitFailures=0,
                 Debug=SimpleNamespace(OpenUserLog=lambda *_: None),
@@ -3949,7 +3951,8 @@ class Round12Task1bAnd1iTests(unittest.TestCase):
                 ns=ns, player=player, cur_stage=cur_stage, logs=logs, chargens=chargens,
                 autosaves=autosaves, timers=timers, cancels=cancels, reg_events=reg_events,
                 moves=moves, sets=sets, angles=angles, restores=restores,
-                health_av=health_av, bench_ws=bench_ws, anchor_ws=anchor_ws, allow_anchor=allow_anchor,
+                health_av=health_av, bench_ws=bench_ws, arrival_ws=arrival_ws, anchor_ws=anchor_ws,
+                allow_anchor=allow_anchor, allow_bench=allow_bench,
             )
 
         # 1. Stage 20 cryo pod opens -> autosave once (save unlock); saving then stays allowed in the Vault (D-V111-13)
@@ -4111,11 +4114,16 @@ class Round12Task1bAnd1iTests(unittest.TestCase):
         self.assertFalse(c4.ns["vaultRecoveryTriggered"])
         self.assertTrue(c4.ns["deathReloadPlainBlackActive"])
 
-        # 4. Task 1i (#858 F7) as changed by candidate 2i fix 2: ResolveHostWorld checks the exit target 0x0A773F
-        #    (held by no quest) FIRST, falling back to 0x005C50; the map marker 0x0A775B is not read for the world
+        # 4. Task 1i (#858 F7) as repaired in candidate 2i Repair 1: ResolveHostWorld checks Sanctuary workbench
+        #    0x005C50 FIRST, arrivalWorld SECOND, and exit target 0x0A773F (held by no quest) LAST; 0x0A775B is never read
+        self.assertIs(c1.ns["ResolveHostWorld"](), c1.bench_ws)
+        c1.allow_bench[0] = False
+        c1.ns["arrivalWorld"] = c1.arrival_ws
+        self.assertIs(c1.ns["ResolveHostWorld"](), c1.arrival_ws)
+        c1.ns["arrivalWorld"] = None
         self.assertIs(c1.ns["ResolveHostWorld"](), c1.anchor_ws)
         c1.allow_anchor[0] = False
-        self.assertIs(c1.ns["ResolveHostWorld"](), c1.bench_ws)
+        self.assertIsNone(c1.ns["ResolveHostWorld"]())
         self.assertNotIn("MarsPlanetWorld", psc)
 
         # 5. make_newgame.summarize() records vault_death_recovery lines
