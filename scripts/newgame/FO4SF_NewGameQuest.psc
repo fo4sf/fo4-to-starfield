@@ -2799,42 +2799,16 @@ Event Actor.OnDying(Actor akSender, ObjectReference akKiller)
     if podHoldLayer != None
         ReleasePodHold()
     endif
+    ; D-V111-11: a death in Vault 111 is left to the engine's own death and reload, as in Fallout 4 (MQ101/MQ102 hold no
+    ; player OnDying/OnDeath handler; QF_MQ101_0001ED86.psc:1779 even kills the player outright at stage 5000). The
+    ; in-place pod reset (health restore + move to the pod + timer 7) went with candidate 2i; this event only covers the
+    ; reload with the plain-black cover and says whether the pod autosave had been requested.
+    SetDeathReloadPlainBlackCover(true)
     if vaultPodAutosaved
-        SetDeathReloadPlainBlackCover(true)
         Trace("vault_death_recovery=autosave stage=" + st)
         return
     endif
-    ActorValue healthAv = Game.GetFormFromFile(0x0002D4, "Starfield.esm") as ActorValue
-    if healthAv != None
-        akSender.RestoreValue(healthAv, 9999.0)
-    endif
-    float resetX = PodEntryX()
-    float resetY = PodEntryY()
-    float resetHeading = PodHeading
-    if PodAnimReady() && !podFellBack && !podExitDone && st < 20
-        resetX = PodSeatPosX()
-        resetY = PodSeatPosY()
-        resetHeading = PodSeatHeadingDeg
-    elseif PodExitMode == "safe_spawn" || podFellBack
-        resetX = PodSafeX()
-        resetY = PodSafeY()
-        resetHeading = PodSafeHeading
-    endif
-    if akSender.IsInInterior() && StandsInVault(akSender)
-        akSender.SetPosition(resetX, resetY, PodZ + PodLift)
-        akSender.SetAngle(0.0, 0.0, resetHeading)
-    else
-        ObjectReference podAnchor = Game.GetFormFromFile(VaultAnchorId, VaultPlugin) as ObjectReference
-        if podAnchor != None
-            akSender.MoveTo(podAnchor, resetX - AnchorX, resetY - AnchorY, PodZ + PodLift - AnchorZ, False, False)
-            akSender.SetAngle(0.0, 0.0, resetHeading)
-        endif
-    endif
-    Trace("vault_death_recovery=pod_reset stage=" + st)
-    if vaultPodAutosaveSkips >= 60
-        vaultPodAutosaveSkips = 0
-    endif
-    StartTimer(1.0, 7)
+    Trace("vault_death_recovery=engine_reload stage=" + st + " autosaved=false")
 EndEvent
 
 ; Shared Actor.OnPlayerLoadGame ownership: reopens log, syncs Pip-Boy state, logs cog/interior state, and recovers mid-ride lifts.

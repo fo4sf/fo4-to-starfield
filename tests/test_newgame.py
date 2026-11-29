@@ -4064,26 +4064,22 @@ class Round12Task1bAnd1iTests(unittest.TestCase):
         self.assertEqual(c_dead.timers, [])
         self.assertIn(7, c_dead.cancels)
 
-        # 2. Dying BEFORE stage 200 without an autosave restores health + resets to pod_safe_spawn position & heading + logs pod_reset + arms Timer 7 (NO save in OnDying!)
+        # 2. Dying BEFORE stage 200 without an autosave is left to the engine's death reload (D-V111-11, candidate 2i):
+        # no health restore, no move to the pod, no Timer 7, no save in OnDying; plain-black reload cover + engine_reload log.
         c2 = run_case(initial_stage=10, mode=1.0, in_vault=True, pre_autosaved=False)
         c2.ns["DyingEvent"](c2.player, None)
-        self.assertEqual(c2.restores, [(c2.health_av, 9999.0)])
-        self.assertAlmostEqual(c2.sets[-1][0], -62.5, places=3)
-        self.assertAlmostEqual(c2.sets[-1][1], 0.8, places=3)
-        self.assertAlmostEqual(c2.sets[-1][2], -0.7, places=3)
-        self.assertEqual(c2.angles[-1], (0.0, 0.0, 270.0))
+        self.assertEqual(c2.restores, [])
+        self.assertEqual(c2.sets, [])
+        self.assertEqual(c2.moves, [])
+        self.assertEqual(c2.angles, [])
         self.assertEqual(c2.autosaves, [])
         self.assertEqual(c2.chargens, [])
-        self.assertIn((1.0, 7), c2.timers)
-        self.assertNotIn((1.5, 6), c2.timers)
+        self.assertEqual(c2.timers, [])
         self.assertFalse(c2.ns["vaultPodAutosaved"])
-        self.assertIn("vault_death_recovery=pod_reset stage=10", c2.logs)
-        # Timer 7 then performs the deferred pod autosave & resets vaultRecoveryTriggered so subsequent Vault deaths reload autosave
-        c2.ns["TimerEvent"](7)
-        self.assertTrue(c2.ns["vaultPodAutosaved"])
-        self.assertFalse(c2.ns["vaultRecoveryTriggered"])
-        self.assertEqual(c2.autosaves, [10])
-        self.assertIn("vault_death_recovery=autosave stage=10 skips=0", c2.logs)
+        self.assertTrue(c2.ns["vaultRecoveryTriggered"])
+        self.assertTrue(c2.ns["deathReloadPlainBlackActive"])
+        self.assertIn("vault_death_recovery=engine_reload stage=10 autosaved=false", c2.logs)
+        self.assertFalse(any("pod_reset" in m for m in c2.logs), c2.logs)
 
         # 2b. Death-reload onto the stage-20 pod autosave clears plain-black cover and leaves Vault saving allowed
         # (D-V111-13); ApplyStage(210) still clears an older build's vaultSavingRelocked / SetInChargen like 40 and 200.
