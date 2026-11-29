@@ -267,9 +267,16 @@ class R15WaveACardsTests(unittest.TestCase):
         self.assertEqual(r11_mnv._check_mnv_scope(card_2h), [], "candidate-2h-card.md failed P3 M/N/V rule")
         log_blk_m = re.search(r"(?ms)^### Required PASS Log Lines.*?\n```log\n(.*?)\n```", card_2h)
         self.assertIsNotNone(log_blk_m, "Missing Required PASS Log Lines block in candidate-2h-card.md")
+        # Candidate 2i fix 3 (D-V111-13) removed the vault save relock and with it this line; the 2h card keeps it as the
+        # installed build's history. It must stay gone from the source (a relock coming back fails here).
+        superseded_2h_by_2i = {
+            "FO4SF_NEWGAME rt=<rt> vault_death_recovery=save_locked stage=<st>",
+        }
+        for ln in superseded_2h_by_2i:
+            self.assertFalse(match_log_pattern(ln), f"line retired by candidate 2i fix 3 is back in the source: {ln}")
         unmatched_2h = [
             ln.strip() for ln in log_blk_m.group(1).splitlines()
-            if ln.strip() and not match_log_pattern(ln.strip())
+            if ln.strip() and ln.strip() not in superseded_2h_by_2i and not match_log_pattern(ln.strip())
         ]
         self.assertEqual(unmatched_2h, [], f"candidate-2h-card.md unmatched Required PASS Log Lines: {unmatched_2h}")
 
