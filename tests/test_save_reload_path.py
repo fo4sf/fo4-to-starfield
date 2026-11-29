@@ -727,7 +727,7 @@ class SaveReloadPathTests(unittest.TestCase):
                 if fid == 0x1618: return lift
                 if fid == 0x1619: return lift_base
             if plg == "FO4TerrainCore.esm":
-                if fid == 0x0A775B: return exit_anchor
+                if fid in (0x0A775B, 0x0A773F): return exit_anchor     # 0x0A773F: the exit target (candidate 2i fix 1)
                 if fid == 0x000800: return core_anchor
             if plg == "FO4SFMapMarkers.esm" and fid == 0x0008F2:
                 return land_marker

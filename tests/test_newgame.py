@@ -3702,7 +3702,7 @@ class Phase2BeginningRealTests(unittest.TestCase):
                     IsFastTravelEnabled=lambda: True,
                     GetFormFromFile=lambda fid, plg: (
                         vault_anchor if (fid, plg) == (0x805, "FO4Port.esm")
-                        else exit_anchor if (fid, plg) == (0x0A775B, "FO4TerrainCore.esm")
+                        else exit_anchor if plg == "FO4TerrainCore.esm" and fid in (0x0A775B, 0x0A773F)   # 0A773F: 2i fix 1 exit target
                         else None
                     ),
                 ),

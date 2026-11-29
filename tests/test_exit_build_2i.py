@@ -3,6 +3,10 @@
 Synthetic execution of the production Papyrus bodies with the translator of tests/test_exit_arrival.py (native calls
 substituted). These are offline checks only: what the engine does with a save, a load or a move is a game-run question.
 
+Fix 1 (D-LIFT-18 measured): every move to the surface goes through FO4TerrainCore.esm 0x0A773F, a marker no quest holds;
+0x0A775B stays the Vault 111 map marker. (Fallout 4 has no such move: its Vault 111 exit is a lift into the exterior,
+MQ102; the exit target is ours, so the measurement, not a Fallout 4 reading, decides it.)
+
 Fix 3 (D-V111-13): the vault save relock goes. Fallout 4 unlocks saving once when Vault 111 starts
 (QF_MQ101_0001ED86.psc Fragment_Stage_1000_Item_00, `Game.SetInCharGen(False, False, False)`) and never locks it again in
 the vault; our pod autosave already unlocks it, and nothing may lock it again afterwards.
@@ -18,6 +22,7 @@ from types import SimpleNamespace
 import unittest
 
 from tests.test_exit_arrival import translated_functions
+import tests.test_exit_arrival as exit_arrival          # the module, so its test classes are not collected here again
 from tests.test_newgame import PSC, read
 
 
@@ -423,6 +428,148 @@ class Stage20AutosaveTests(unittest.TestCase):
         self.assertIsNotNone(body)
         self.assertNotIn('mm.CallFunctionNoWait("PrepareKnownUndiscoveredAll"', body[2])
         self.assertIn('Self.CallFunctionNoWait("RunQueuedMapSetup"', body[2])
+
+
+EXIT_TARGET_LINE = "surface exit_target rule=D-LIFT-18 target=FO4TerrainCore.esm:0A773F ref="
+
+
+class ExitTargetEveryPathTests(unittest.TestCase):
+    """Fix 1: every move of the player to the surface goes to FO4TerrainCore.esm 0x0A773F, a marker no quest holds.
+
+    Measured (FL-01): after a first load in a new-game session a MoveTo onto 0x0A775B (the Vault 111 map marker, held by
+    the map-marker quests) does nothing (world=None, exit retry n=1); the D-LIFT-18 build moved the paired ride to
+    0x0A773F and landed 3 of 3 (rows X1-X3). Its other paths (the refused lift's fallback_move, the offered exit fallback
+    by=move, the return lift, the descent failure, the last fallback leg, the Warfare fallback) still used 0x0A775B.
+    0x0A775B stays the map marker only; ResolveHostWorld is fix 2's.
+    """
+
+    EXIT_FUNCTIONS = exit_arrival.ExitRetryAndFallbackExecutionTests.EXIT_FUNCTIONS + ("CheckReturnLift",)
+    EXIT_VARS = (exit_arrival.ExitRetryAndFallbackExecutionTests.EXIT_VARS
+                 + ", returnSurfacePending, returnSurfaceWaitTicks, returnSurfaceTries")
+
+    def setUp(self):
+        exit_arrival.ExitRetryAndFallbackExecutionTests.setUp(self)
+        # the installed record: XMarker, persistent, FO4Core_Commonwealth's persistent cell, raw (267.923, 888.810, 16.431)
+        self.target = exit_arrival.Reference(self.surface_world, (267.923, 888.810286, 16.43064), form_id=0x030A773F)
+        self.target.interior = False
+        self.target.cell = self.exit_anchor.cell
+        self.target_resolves = True
+        base_get_form = self.ns["Game"].GetFormFromFile
+
+        def get_form(fid, plg):
+            if plg == "FO4TerrainCore.esm" and fid == 0x0A773F:
+                return self.target if self.target_resolves else None
+            return base_get_form(fid, plg)
+
+        self.ns["Game"].GetFormFromFile = get_form
+        self.ns.update(returnSurfacePending=False, returnSurfaceWaitTicks=0, returnSurfaceTries=0)
+        self.ns.setdefault("ResolveHostWorld", lambda: None)
+
+    def moved_to(self):
+        return [c[0] for c in self.player.moveto_calls]
+
+    def assert_map_marker_untouched(self):
+        self.assertNotIn(self.exit_anchor, self.moved_to())
+        self.assertNotIn(self.exit_anchor, self.fast_travels)
+        self.assertEqual(self.exit_anchor.enables, [])
+        self.assertEqual(self.exit_anchor.enable_fast_travel_calls, [])
+
+    def ride_to_the_transfer(self):
+        self.ns["InVault"](self.player, 30)
+        self.assertTrue(self.ns["liftPairActive"])
+        self.now += 10.0
+        self.player.pos = (-77.742, -3.958, 19.88)
+        self.ns["OnAnimationEvent"](self.lift, "Done")
+        self.ns["CheckPairedLiftRide"](self.player)
+        self.assertTrue(any(t.startswith("lift_pair transfer dir=up ") for t in self.traces), self.traces)
+
+    def test_the_ride_its_retry_and_the_last_fallback_leg_go_to_the_exit_target(self):
+        self.player.take_move = False                      # a locked load: no MoveTo leaves the vault
+        self.ride_to_the_transfer()
+        self.now += 11.0
+        self.ns["CheckPairedLiftRide"](self.player)        # "moving again"
+        self.now += 11.0
+        self.ns["CheckPairedLiftRide"](self.player)        # two misses: the fallback legs
+        self.assertEqual(self.moved_to(),
+                         [self.target, self.target, self.core_anchor, self.land_marker, self.target])
+        self.assertEqual(self.fast_travels, [self.land_marker, self.target])
+        self.assert_map_marker_untouched()
+        self.assertEqual([t.startswith(EXIT_TARGET_LINE) for t in self.traces if t.startswith("surface exit_target ")],
+                         [True, True])
+
+    def test_a_ride_through_the_exit_target_lands_and_reaches_stage_40(self):
+        self.ride_to_the_transfer()
+        self.assertEqual(self.moved_to(), [self.target])
+        self.now += 1.0
+        self.ns["CheckPairedLiftRide"](self.player)
+        self.assertEqual(self.player.moves[-1], (-1200.0, -2700.0, 100.0))
+        self.assertEqual(self.stages, [40])
+        self.assert_map_marker_untouched()
+
+    def test_the_refused_lift_and_the_offered_fallback_go_to_the_exit_target(self):
+        self.lift.accepted = False
+        self.ns["InVault"](self.player, 30)
+        self.assertIn("lift_pair fallback_move dir=up reason=play_refused", self.traces)
+        self.assertEqual(self.moved_to(), [self.target])
+        self.assert_map_marker_untouched()
+        self.setUp()
+        self.ns["exitFailures"] = 3
+        self.fallback_button = 0
+        self.ns["InVault"](self.player, 30)
+        self.assertIn("exit fallback by=move", self.traces)
+        self.assertEqual(self.moved_to(), [self.target])
+        self.assert_map_marker_untouched()
+
+    def test_the_return_lift_and_a_failed_descent_put_the_player_on_the_surface_through_the_exit_target(self):
+        # a failed ride down (surface -> vault): the player is put back on the surface
+        self.ns["liftPairDescending"] = True
+        self.ns["FailPairedLift"]("lift_timeout")
+        self.assertEqual(self.moved_to(), [self.target])
+        self.assertFalse(self.player.interior)
+        self.assertEqual(self.player.moves[-1], (-1200.0, -2700.0, 100.0))
+        self.assert_map_marker_untouched()
+        # the return lift without an animated lift (LiftId 0): the vault platform's prompt moves the player up
+        self.setUp()
+        self.ns["LiftId"] = 0
+        self.player.take_move = False
+        self.ns["CheckReturnLift"](self.player)
+        self.assertIn("return lift surface moveto requested", self.traces)
+        self.assertEqual(self.moved_to(), [self.target])
+        for _ in range(5):                                  # its retry, five ticks later
+            self.ns["CheckReturnLift"](self.player)
+        self.assertIn("return lift surface retry n=1", self.traces)
+        self.assertEqual(self.moved_to(), [self.target, self.target])
+        self.assert_map_marker_untouched()
+        # the return lift with a lift that refuses Play01: lift_pair fallback_move through Surface
+        self.setUp()
+        self.lift.accepted = False
+        self.ns["CheckReturnLift"](self.player)
+        self.assertIn("lift_pair fallback_move dir=up reason=play_refused", self.traces)
+        self.assertEqual(self.moved_to(), [self.target])
+        self.assert_map_marker_untouched()
+
+    def test_an_exit_target_that_does_not_resolve_never_falls_back_to_the_map_marker(self):
+        self.target_resolves = False
+        self.ns["Surface"](self.player)
+        self.assertEqual(self.moved_to(), [])
+        self.assertIn("exit anchor FO4TerrainCore.esm:0A773F does not resolve", self.traces)
+        self.assert_map_marker_untouched()
+
+    def test_the_source_uses_the_map_marker_for_nothing_but_the_map(self):
+        psc = read(PSC)
+        code = re.sub(r"\{[^}]*\}", "", psc)
+        code = "\n".join(line.split(";")[0] for line in code.splitlines())
+        users = set()
+        for m in re.finditer(r"(?ms)^(?:[\w\[\]]+[ \t]+)?(?:Function|Event)[ \t]+([\w.]+)\(.*?^End(?:Function|Event)\b", code):
+            if "ExitAnchorId" in m.group(0):
+                users.add(m.group(1))
+        # Begin: the init log line; ResolveArrivalDiscoveryMarker: the guard that keeps discovery off it;
+        # ResolveHostWorld: fix 2's (it reads 0x0A775B first today)
+        self.assertLessEqual(users, {"Begin", "ResolveArrivalDiscoveryMarker", "ResolveHostWorld"}, users)
+        warfare = psc[psc.index("Function RunWarfareBranch("):]
+        warfare = warfare[:warfare.index("EndFunction")]
+        self.assertIn("ObjectReference eFallback = ExitTargetRef()", warfare)
+        self.assertNotIn("probe_target", psc)
 
 
 if __name__ == "__main__":

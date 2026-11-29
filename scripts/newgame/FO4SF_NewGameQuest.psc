@@ -2021,26 +2021,26 @@ float Function SqrtF(float v)
     return g
 EndFunction
 
+ObjectReference Function ExitTargetRef()
+{Candidate 2i fix 1 (D-PROC-43; measured in the D-LIFT-18 test build, rows X1-X3): the one place that names the exit
+ target, the reference every move of the player to the surface goes through. FO4TerrainCore.esm 0x0A773F: the exterior
+ arrival marker of load door FO4 0002C087 (FO4Core_door_01d931_fallout4), an XMarker, persistent, in FO4Core_Commonwealth's
+ persistent cell at raw (267.92, 888.81, 16.43), outside the merged footprint, held by no quest (rows T-D15, T-D15b: no
+ change form in any probe save). A stand-in: our new-game plugin carries no worldspace since Round 17 J1, so a marker made
+ for the purpose waits for a later build. ExitAnchorId (0x0A775B) stays the Vault 111 map marker only: the map-marker
+ quests hold it, and after a first load in a new-game session a MoveTo onto it does nothing (29 Nov, world=None).}
+    return Game.GetFormFromFile(0x0A773F, CorePlugin) as ObjectReference
+EndFunction
+
 Function Surface(Actor player)
-{The ride up, first half: MoveTo persistent ExitAnchorId (FO4 Vault 111 map marker 0009F272/70) strictly outside the merged
- footprint via shared FO4SF_Placement helper; FinishSurface SetPositions into 04000CF0 under held plain-black fade.}
+{The ride up, first half: MoveTo the exit target (ExitTargetRef, a persistent marker no quest holds) strictly outside the
+ merged footprint via shared FO4SF_Placement helper; FinishSurface SetPositions into 04000CF0 under held plain-black fade.
+ Every caller goes through here: the paired ride and its "moving again" retry, lift_pair fallback_move, exit fallback by=move.}
     ReadH00SuspectsOnce()
-    ObjectReference anchor = Game.GetFormFromFile(ExitAnchorId, CorePlugin) as ObjectReference
-    if liftPairTransferPending || liftPairTransferred
-        ; D-LIFT-18 exit-target probe (29 Nov, test build on candidate 2h-5): the lift ride's own move, its first attempt
-        ; and its "moving again" retry, goes to FO4TerrainCore.esm 0x0A773F instead of ExitAnchorId (0x0A775B). 0x0A773F is
-        ; the exterior arrival marker of load door FO4 0002C087 (FO4Core_door_01d931_fallout4): an XMarker, persistent, in
-        ; FO4Core_Commonwealth's persistent cell at raw (267.92, 888.81, 16.43), outside the merged footprint, held by no
-        ; quest. Every other caller of Surface and every fallback leg keeps ExitAnchorId, and so does this ride when the
-        ; probe marker does not resolve.
-        ObjectReference probeAnchor = Game.GetFormFromFile(0x0A773F, CorePlugin) as ObjectReference
-        Trace("surface probe_target rule=D-LIFT-18 target=" + CorePlugin + ":0A773F ref=" + probeAnchor + " replaces=" + anchor)
-        if probeAnchor != None
-            anchor = probeAnchor
-        endif
-    endif
+    ObjectReference anchor = ExitTargetRef()
+    Trace("surface exit_target rule=D-LIFT-18 target=" + CorePlugin + ":0A773F ref=" + anchor + " try=" + (surfaceMoves + 1))
     if anchor == None
-        Trace("exit anchor " + CorePlugin + ":" + ExitAnchorId + " does not resolve")
+        Trace("exit anchor " + CorePlugin + ":0A773F does not resolve")
         if LiftId > 0
             FailExit("lift_exit_anchor_unavailable")
         endif
@@ -2102,7 +2102,7 @@ Function FinishSurface(Actor player)
                 Trace("surface still inside " + SurfaceWait + " s after the moveto: moving again")
                 Surface(player)
             else
-                ObjectReference fbAnchor = Game.GetFormFromFile(ExitAnchorId, CorePlugin) as ObjectReference
+                ObjectReference fbAnchor = ExitTargetRef()
                 TrySurfaceExteriorFallbacks(player, fbAnchor)
                 if player.IsInInterior()
                     if LiftId > 0
@@ -2125,7 +2125,7 @@ Function FinishSurface(Actor player)
         return                                               ; outside, still loading: never a missed move
     endif
     WorldSpace w = player.GetWorldSpace()
-    ObjectReference anchor = Game.GetFormFromFile(ExitAnchorId, CorePlugin) as ObjectReference
+    ObjectReference anchor = ExitTargetRef()                 ; the core cell is judged against the exit target's plugin
     if w == None || anchor == None
         FailExit("surface_world_or_cell_unavailable")
         return
@@ -2605,7 +2605,9 @@ Function TryFastTravelSurface(Actor player, ObjectReference travelTarget)
 EndFunction
 
 Function TrySurfaceExteriorFallbacks(Actor player, ObjectReference primaryAnchor)
-{After death reload from an interior save, instantiate the exterior world via core anchor 0x000800 or Game.FastTravel if MoveTo stayed inside.}
+{After death reload from an interior save, instantiate the exterior world via core anchor 0x000800 or Game.FastTravel if MoveTo stayed inside.
+ primaryAnchor is the exit target (ExitTargetRef, held by no quest), so the last leg does not depend on a quest-held marker
+ as 0x000800 and 0x0008F2 do.}
     if player == None || !player.IsInInterior()
         return
     endif
@@ -3756,7 +3758,7 @@ Function RunWarfareBranch(Actor player, int rowIdx)
         endwhile
     endwhile
     if player.IsInInterior()
-        ObjectReference eFallback = Game.GetFormFromFile(ExitAnchorId, CorePlugin) as ObjectReference
+        ObjectReference eFallback = ExitTargetRef()
         if eFallback != None
             targetMarker = eFallback
             wx = ArrivalX + MergeOffsetX
@@ -4929,7 +4931,7 @@ Function FailPairedLift(string reason)
         else
             Game.FadeOutGame(False, True, 0.0, 0.5, False)
             if player.IsInInterior()
-                ObjectReference fbAnchor = Game.GetFormFromFile(ExitAnchorId, CorePlugin) as ObjectReference
+                ObjectReference fbAnchor = ExitTargetRef()
                 if fbAnchor != None
                     fbAnchor.Enable(False)
                     player.MoveTo(fbAnchor, 0.0, 0.0, 0.0, True, False)
@@ -5405,7 +5407,7 @@ Function CheckReturnLift(Actor player)
         endif
         returnSurfaceWaitTicks += 1
         if returnSurfaceWaitTicks == 5 || returnSurfaceWaitTicks == 10 || returnSurfaceWaitTicks == 15
-            ObjectReference rAnchor = Game.GetFormFromFile(ExitAnchorId, CorePlugin) as ObjectReference
+            ObjectReference rAnchor = ExitTargetRef()
             if rAnchor != None && returnSurfaceTries < 3
                 returnSurfaceTries += 1
                 player.MoveTo(rAnchor, 0.0, 0.0, 0.0, True, False)
@@ -5452,7 +5454,7 @@ Function CheckReturnLift(Actor player)
                 endif
                 return
             endif
-            ObjectReference eAnchor = Game.GetFormFromFile(ExitAnchorId, CorePlugin) as ObjectReference
+            ObjectReference eAnchor = ExitTargetRef()
             if eAnchor != None
                 SuppressMapMarkersDarkHold()
                 returnSurfacePending = true

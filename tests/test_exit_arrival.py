@@ -16,6 +16,10 @@ from tests.test_newgame import CS, PSC, read, ng
 
 
 FUNCTIONS = ("FinishSurface", "CheckLanding", "RequestArrivalDiscovery", "ResolveArrivalDiscoveryMarker", "DiscoverMarkerViaMapMarkers", "AtArrival", "Near")
+# Candidate 2i fix 1: every move to the surface goes to FO4TerrainCore.esm 0x0A773F (ExitTargetRef), a marker no quest
+# holds; 0x0A775B stays the Vault 111 map marker. The harnesses below hand out their exit anchor for either id, so their
+# landing checks hold for both; tests/test_exit_build_2i.py ExitTargetEveryPathTests tells the two apart.
+EXIT_TARGET_ID = 0x0A773F
 VARIABLES = (
     "arrivalWorld, surfaceSets, surfaceMovedAt, arrivedAt, fallbackPending, "
     "discoveryMarkerMoved, discoveryAttachPending, landingChecks"
@@ -49,6 +53,11 @@ def _rewrite_outside_strings(expr: str, fn) -> str:
 
 def translated_functions(text, names=FUNCTIONS, variables=VARIABLES):
     clean_text = re.sub(r"\{[^}]*\}", "", text)
+    # Candidate 2i fix 1: every move to the surface resolves its target through ExitTargetRef; translate the production
+    # body along with any function list (a script without it, ff5c7b8b, is left as it was).
+    names = tuple(names)
+    if "ExitTargetRef" not in names and re.search(r"(?m)^ObjectReference Function ExitTargetRef\(\)", clean_text):
+        names = names + ("ExitTargetRef",)
     out = [
         "class _PStr(str):",
         "    def __add__(self, other): return _PStr(super().__add__(str(other)))",
@@ -662,7 +671,7 @@ class ExitRetryAndFallbackExecutionTests(unittest.TestCase):
                 if fid == 0x1619:
                     return self.lift.base
             if plg == "FO4TerrainCore.esm":
-                if fid == 0x0A775B:
+                if fid in (0x0A775B, EXIT_TARGET_ID):
                     return self.exit_anchor
                 if fid == 0x000800:
                     return self.core_anchor
@@ -1046,7 +1055,7 @@ class H00SurfaceSuspectIsolationTests(unittest.TestCase):
         def get_form(fid, plg):
             if plg == "FO4SFCoreValues.esm" and fid in glob_vals:
                 return SimpleNamespace(GetValue=lambda f=fid: glob_vals[f])
-            if (fid, plg) == (0x0A775B, "FO4TerrainCore.esm"):
+            if plg == "FO4TerrainCore.esm" and fid in (0x0A775B, EXIT_TARGET_ID):
                 return anchor
             if plg == "FO4SFMission.esm" or (plg == "FO4TerrainCore.esm" and fid in (0x016780, 0x016781)):
                 return _DisableableRef((plg, fid))
@@ -1186,7 +1195,7 @@ class ReturnLiftB3HopSpikeTests(unittest.TestCase):
         self.return_button = 1  # Stay by default
 
         def get_form(fid, plg):
-            if plg == "FO4TerrainCore.esm" and fid == 0x0A775B:
+            if plg == "FO4TerrainCore.esm" and fid in (0x0A775B, EXIT_TARGET_ID):
                 return self.exit_anchor
             if plg == "FO4Port.esm" and fid == 0x805:
                 return self.vault_anchor
@@ -1501,7 +1510,7 @@ class G7AndG12eLiftOrderAndFadeTests(unittest.TestCase):
                 return interior_lift
             if (fid, plg) == (0x1619, "FO4Port.esm"):
                 return lift_base
-            if (fid, plg) == (0x0A775B, "FO4TerrainCore.esm"):
+            if plg == "FO4TerrainCore.esm" and fid in (0x0A775B, EXIT_TARGET_ID):
                 return exit_anchor
             if (fid, plg) == (0x0A2D4B, "FO4TerrainCore.esm"):
                 return cog_base
