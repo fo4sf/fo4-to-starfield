@@ -1359,7 +1359,7 @@ class G5G12PipboyEquipAndAutosaveTests(unittest.TestCase):
         self.assertEqual(state["autosaves"], 1)
         self.assertFalse(ns["vaultSavingRelocked"])
         self.assertIn((False, False, False), state["chargens"])
-        self.assertIn((1.5, 6), state["timers"])
+        self.assertNotIn((1.5, 6), state["timers"])  # D-V111-13: no save relock after the pickup autosave
         self.assertIn((1.0, 9), state["timers"])
         self.assertIn("vault_death_recovery=autosave stage=20 after=pipboy_pickup", state["traces"])
         self.assertTrue(any("slot=55" in t for t in state["traces"]), state["traces"])

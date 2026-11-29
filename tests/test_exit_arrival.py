@@ -590,7 +590,6 @@ class ExitRetryAndFallbackExecutionTests(unittest.TestCase):
         "TrySurfaceExteriorFallbacks",
         "FallbackExitToSurface",
         "ClearVaultSaveLock",
-        "RelockVaultSaving",
         "Actor.OnPlayerLoadGame",
     )
     EXIT_VARS = (
@@ -1422,7 +1421,7 @@ class G7AndG12eLiftOrderAndFadeTests(unittest.TestCase):
             "EmitLiftPairArrived", "ResetSurfaceLiftCog", "EnsureSurfaceLiftCog", "PlaySurfaceCogRise", "FinishSurfaceCogRise",
             "HexFormId", "HexDigit", "SqrtF",
             "FailPairedLift", "StartPairedLiftRide", "CheckPairedLiftRide", "RecoverPairedLiftOnLoad",
-            "Near", "StandsInVault", "ApplyStage", "AdvanceTo", "ClearVaultSaveLock", "RelockVaultSaving",
+            "Near", "StandsInVault", "ApplyStage", "AdvanceTo", "ClearVaultSaveLock",
             "RequestArrivalDiscovery", "ResolveArrivalDiscoveryMarker", "PreAttachArrivalMarker", "DiscoverMarkerViaMapMarkers", "TrySurfaceExteriorFallbacks", "ResolveHostWorld",
             "RunSharedMapSetup", "QueueSharedMapSetup", "PrepareArrivalMarkerDuringRide",
             "TimerEvent", "MenuEvent", "AnimEvent",

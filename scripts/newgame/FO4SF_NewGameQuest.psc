@@ -1196,19 +1196,13 @@ Function ApplyStage(int n, string by)
 EndFunction
 
 Function ClearVaultSaveLock()
+    ; D-V111-13: the vault save relock is gone, so nothing starts timer 6 or sets vaultSavingRelocked any more; both are
+    ; still cleared here for a save written by an older build.
     CancelTimer(6)
     CancelTimer(7)
     if vaultSavingRelocked
         vaultSavingRelocked = false
         Game.SetInChargen(false, false, false)
-    endif
-EndFunction
-
-Function RelockVaultSaving(Actor p, int st)
-    if !vaultSavingRelocked && st >= 10 && st < 200 && (GameModeGlobal == None || (GameModeGlobal.GetValue() as int) != 2) && p != None && StandsInVault(p)
-        vaultSavingRelocked = true
-        Game.SetInChargen(true, false, false)
-        Trace("vault_death_recovery=save_locked stage=" + st)
     endif
 EndFunction
 
@@ -1238,7 +1232,7 @@ Event OnStageSet(int auiStageID, int auiItemID)
     ApplyStage(auiStageID, cause)
 EndEvent
 
-; Shared OnTimer ownership: IDs 1=stage/lift tick, 2=mode box wait trace, 4=Warfare fade, 5=Story landing guard/fade, 6=vault save relock, 7=pod autosave retry, 8=pod open/walk-out, 9=wrist 3D HasNode log.
+; Shared OnTimer ownership: IDs 1=stage/lift tick, 2=mode box wait trace, 4=Warfare fade, 5=Story landing guard/fade, 6=unused (was the vault save relock, removed by D-V111-13; an id 6 ends at the id != 1 return), 7=pod autosave retry, 8=pod open/walk-out, 9=wrist 3D HasNode log.
 Event OnTimer(int aiTimerID)
     if aiTimerID == 8
         HandlePodAnimTimer(Game.GetPlayer())
@@ -1246,10 +1240,6 @@ Event OnTimer(int aiTimerID)
     endif
     if aiTimerID == 9
         LogPipboyWrist3DNodes(Game.GetPlayer())
-        return
-    endif
-    if aiTimerID == 6
-        RelockVaultSaving(Game.GetPlayer(), GetStage())
         return
     endif
     if aiTimerID == 7
@@ -2716,7 +2706,7 @@ EndFunction
 
 Function TriggerVaultPodRecoveryAutosave(int stageNum)
 {Task 1b (#853 M1): Wait until player is 3D-loaded & standing in Vault 111 (retrying via Timer 7 up to 60 skips),
- autosave once after cryo pod / looks finishes, then Timer 6 re-locks saving inside Vault 111 (< 200).}
+ autosave once after cryo pod / looks finishes. Saving then stays allowed in Vault 111 (D-V111-13, as Fallout 4's MQ101 stage 1000).}
     if vaultPodAutosaved || stageNum < 10 || stageNum >= 200 || (GameModeGlobal != None && (GameModeGlobal.GetValue() as int) == 2)
         return
     endif
@@ -2741,12 +2731,11 @@ Function TriggerVaultPodRecoveryAutosave(int stageNum)
     Game.SetInChargen(false, false, false)
     Game.RequestAutoSave()
     Trace("vault_death_recovery=autosave stage=" + stageNum + " skips=" + vaultPodAutosaveSkips)
-    StartTimer(1.5, 6)
 EndFunction
 
 Function TriggerVaultPickupAutosave(int stageNum)
-{G5(d) / G12(a): Autosave once right after Pip-Boy pickup equips the wrist item via vault death-recovery,
- keeping manual saves locked in Vault 111 via Timer 6.}
+{G5(d) / G12(a): Autosave once right after Pip-Boy pickup equips the wrist item via vault death-recovery.
+ Manual saves stay allowed in Vault 111 (D-V111-13).}
     if pipboyPickupAutosaved || stageNum < 10 || stageNum >= 200 || (GameModeGlobal != None && (GameModeGlobal.GetValue() as int) == 2)
         return
     endif
@@ -2762,7 +2751,6 @@ Function TriggerVaultPickupAutosave(int stageNum)
     Game.SetInChargen(false, false, false)
     Game.RequestAutoSave()
     Trace("vault_death_recovery=autosave stage=" + stageNum + " after=pipboy_pickup")
-    StartTimer(1.5, 6)
 EndFunction
 
 WorldSpace Function ResolveHostWorld()
@@ -2849,7 +2837,7 @@ Event Actor.OnDying(Actor akSender, ObjectReference akKiller)
     StartTimer(1.0, 7)
 EndEvent
 
-; Shared Actor.OnPlayerLoadGame ownership: reopens log, syncs save-lock & Pip-Boy state, logs cog/interior state, and recovers mid-ride lifts.
+; Shared Actor.OnPlayerLoadGame ownership: reopens log, syncs Pip-Boy state, logs cog/interior state, and recovers mid-ride lifts.
 Event Actor.OnPlayerLoadGame(Actor akSender)
     Debug.OpenUserLog(LogName)
     SetDeathReloadPlainBlackCover(false)
@@ -2863,9 +2851,6 @@ Event Actor.OnPlayerLoadGame(Actor akSender)
     endif
     if st >= 10 && st < 40
         h00SuspectsRead = false
-        if vaultPodAutosaved && !vaultSavingRelocked && akSender != None && StandsInVault(akSender)
-            RelockVaultSaving(akSender, st)
-        endif
     endif
     if st >= 200 && returnSurfacePending
         returnSurfacePending = false

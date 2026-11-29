@@ -45,7 +45,6 @@ class SaveReloadPathTests(unittest.TestCase):
             "RecoverPairedLiftOnLoad",
             "ApplyStage",
             "ClearVaultSaveLock",
-            "RelockVaultSaving",
         )
         vars_csv = (
             "applied, h00SuspectsRead, liftPairActive, liftPairDone, liftPairTransferred, liftPairTransferPending, liftPairFadeStarted, "
@@ -633,7 +632,7 @@ class SaveReloadPathTests(unittest.TestCase):
             "PodEntryX", "PodEntryY", "PodSafeX", "PodSafeY",
             "NoteLooksStage20", "NoteLooksDone", "StartPodOpen", "CompleteLooksStage20AfterPodExit", "PodAnimReady", "RunPodExitHook",
             "TriggerVaultPodRecoveryAutosave", "EnsureLoadHookRegistered",
-            "ClearVaultSaveLock", "RelockVaultSaving", "ApplyStage", "StageSetEvent",
+            "ClearVaultSaveLock", "ApplyStage", "StageSetEvent",
             "Actor.OnPlayerLoadGame", "ResetVaultExitLift", "ReturnPlayerToVaultPlatform", "ArriveOnInteriorLift", "SetInteriorLiftState", "QueueSharedMapSetup", "SetLoadingBlackCover", "BeginSurfaceCogWait3D", "PollSurfaceCogWait3D", "SqrtF", "HexDigit", "HexFormId",
             "StartPairedLiftRide", "CheckPairedLiftRide", "FailPairedLift", "TryFastTravelSurface", "TrySurfaceExteriorFallbacks", "Surface", "FinishSurface",
             "Near", "FailExit",
@@ -805,10 +804,10 @@ class SaveReloadPathTests(unittest.TestCase):
         self.assertEqual(cur_stage[0], 20)
         self.assertEqual(autosaves, [20])
 
-        # 2. Death reload onto stage-20 pod autosave relocks vault saving at stage 20
+        # 2. Death reload onto the stage-20 pod autosave leaves vault saving allowed (D-V111-13: the relock is gone)
         ns["OnPlayerLoadGame"](player)
-        self.assertTrue(ns["vaultSavingRelocked"])
-        self.assertIn("vault_death_recovery=save_locked stage=20", logs)
+        self.assertFalse(ns["vaultSavingRelocked"])
+        self.assertNotIn("vault_death_recovery=save_locked stage=20", logs)
 
         # 3. Retrying a raised lift resets it (Play02) and StartPairedLiftRide succeeds
         cur_stage[0] = 30

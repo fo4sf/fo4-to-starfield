@@ -3822,7 +3822,7 @@ class Phase2BeginningRealTests(unittest.TestCase):
 class Round12Task1bAnd1iTests(unittest.TestCase):
     """Task 1b (Vault 111 death recovery before stage 200) and Task 1i (host world from persistent core refs)."""
 
-    def test_task1b_pod_autosave_locks_vault_saving_and_ondying_reload_fallback(self):
+    def test_task1b_pod_autosave_leaves_vault_saving_allowed_and_ondying_reload_fallback(self):
         from types import SimpleNamespace
         from tests.test_exit_arrival import translated_functions
 
@@ -3842,7 +3842,7 @@ class Round12Task1bAnd1iTests(unittest.TestCase):
         )
         funcs = (
             "TriggerVaultPodRecoveryAutosave", "EnsureLoadHookRegistered",
-            "ClearVaultSaveLock", "RelockVaultSaving", "SetDeathReloadPlainBlackCover",
+            "ClearVaultSaveLock", "SetDeathReloadPlainBlackCover",
             "PodEntryY", "PodSafeY",
             "NoteLooksStage20", "ApplyStage", "Actor.OnPlayerLoadGame",
             "TimerEvent", "DyingEvent", "StageSetEvent", "ResolveHostWorld",
@@ -3950,20 +3950,20 @@ class Round12Task1bAnd1iTests(unittest.TestCase):
                 health_av=health_av, bench_ws=bench_ws, anchor_ws=anchor_ws, allow_anchor=allow_anchor,
             )
 
-        # 1. Stage 20 cryo pod opens -> autosave once (momentary save unlock), then Timer 6 re-locks inside Vault (< 200)
+        # 1. Stage 20 cryo pod opens -> autosave once (save unlock); saving then stays allowed in the Vault (D-V111-13)
         c1 = run_case(initial_stage=10, mode=1.0, in_vault=True)
         c1.cur_stage[0] = 20
         c1.ns["ApplyStage"](20, "Trigger")
         self.assertTrue(c1.ns["vaultPodAutosaved"])
         self.assertEqual(c1.autosaves, [20])
         self.assertEqual(c1.chargens, [(False, False, False)])
-        self.assertIn((1.5, 6), c1.timers)
+        self.assertNotIn((1.5, 6), c1.timers)
         self.assertIn("vault_death_recovery=autosave stage=20 skips=0", c1.logs)
         self.assertIn((c1.player, "OnDying"), c1.reg_events)
         c1.ns["TimerEvent"](6)
-        self.assertTrue(c1.ns["vaultSavingRelocked"])
-        self.assertEqual(c1.chargens[-1], (True, False, False))
-        self.assertIn("vault_death_recovery=save_locked stage=20", c1.logs)
+        self.assertFalse(c1.ns["vaultSavingRelocked"])
+        self.assertEqual(c1.chargens, [(False, False, False)])
+        self.assertNotIn("vault_death_recovery=save_locked stage=20", c1.logs)
 
         # Dying after pod autosave logs autosave mode, sets plain-black cover seam, and lets the engine reload
         c1.ns["DyingEvent"](c1.player, None)
@@ -4019,10 +4019,10 @@ class Round12Task1bAnd1iTests(unittest.TestCase):
         self.assertEqual(c_qs.autosaves, [20])
         self.assertEqual(c_qs.chargens, [(False, False, False)])
         self.assertIn("vault_death_recovery=autosave stage=20 skips=0", c_qs.logs)
-        self.assertIn((1.5, 6), c_qs.timers)
+        self.assertNotIn((1.5, 6), c_qs.timers)
         c_qs.ns["TimerEvent"](6)
-        self.assertTrue(c_qs.ns["vaultSavingRelocked"])
-        self.assertEqual(c_qs.chargens[-1], (True, False, False))
+        self.assertFalse(c_qs.ns["vaultSavingRelocked"])
+        self.assertEqual(c_qs.chargens, [(False, False, False)])
         c_qs.player.dead = True
         c_qs.ns["DyingEvent"](c_qs.player, None)
         self.assertEqual(c_qs.autosaves, [20])
@@ -4085,16 +4085,17 @@ class Round12Task1bAnd1iTests(unittest.TestCase):
         self.assertEqual(c2.autosaves, [10])
         self.assertIn("vault_death_recovery=autosave stage=10 skips=0", c2.logs)
 
-        # 2b. Death-reload onto the stage-20 pod autosave clears plain-black cover & re-locks Vault saving on load,
-        # and ApplyStage(210) clears vaultSavingRelocked / SetInChargen symmetrically with ApplyStage(40)/(200).
+        # 2b. Death-reload onto the stage-20 pod autosave clears plain-black cover and leaves Vault saving allowed
+        # (D-V111-13); ApplyStage(210) still clears an older build's vaultSavingRelocked / SetInChargen like 40 and 200.
         c_reload = run_case(initial_stage=20, mode=1.0, in_vault=True, pre_autosaved=True)
         c_reload.ns["deathReloadPlainBlackActive"] = True
         c_reload.ns["OnPlayerLoadGame"](c_reload.player)
         self.assertFalse(c_reload.ns["deathReloadPlainBlackActive"])
         self.assertIn("death_reload plain_black_cover=False", c_reload.logs)
-        self.assertTrue(c_reload.ns["vaultSavingRelocked"])
-        self.assertEqual(c_reload.chargens[-1], (True, False, False))
-        self.assertIn("vault_death_recovery=save_locked stage=20", c_reload.logs)
+        self.assertFalse(c_reload.ns["vaultSavingRelocked"])
+        self.assertEqual(c_reload.chargens, [])
+        self.assertNotIn("vault_death_recovery=save_locked stage=20", c_reload.logs)
+        c_reload.ns["vaultSavingRelocked"] = True
         c_reload.cur_stage[0] = 210
         c_reload.ns["ApplyStage"](210, "Trigger")
         self.assertIn(6, c_reload.cancels)
@@ -4216,7 +4217,7 @@ class J2PodStartNoChoiceAndSaveLockTests(unittest.TestCase):
         funcs = (
             "FadeIn", "EnsureFadedInForChoice", "HoldInPod", "ReleasePodHold", "StartPodOpen",
             "CompleteLooksStage20AfterPodExit", "TriggerVaultPodRecoveryAutosave",
-            "ClearVaultSaveLock", "RelockVaultSaving", "ApplyStage", "AdvanceTo",
+            "ClearVaultSaveLock", "ApplyStage", "AdvanceTo",
             "TimerEvent", "DyingEvent", "ShowPausedExitLiftMenu", "UnspentSpecialPool",
             "RunPreworldLooksChoice", "IsPreworldLooksHandled", "PodAnimReady",
         )
