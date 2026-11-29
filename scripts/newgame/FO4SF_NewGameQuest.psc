@@ -518,6 +518,8 @@ bool surfaceCogRising = false
 float surfaceCogRiseStartedAt = 0.0
 bool surfaceCogDone = false
 bool surfaceCogCarryLogged = false
+bool surfaceCogCarryArmed = false                            ; candidate 2i fix 2: the player was placed on the rising cog
+float surfaceCogCarryTopZ = 0.0                              ; candidate 2i fix 2: highest player z seen while carried
 bool surfaceCogWaiting3D = false
 float surfaceCogWaitStartedAt = 0.0
 int surfaceCogWaitTicks = 0
@@ -2282,6 +2284,9 @@ Function CheckLanding(Actor player)
             surfaceCogCarryLogged = true
             Trace("lift_pair rise carry t=2.0 z=" + player.GetPositionZ())
         endif
+        if !surfaceCogDone && SurfaceCogRiseDroppedPlayer(player, riseElapsed)
+            return
+        endif
         if !surfaceCogDone && riseElapsed < PairSurfaceAscendSeconds(ActiveLiftPairId) + 2.0
             return
         endif
@@ -2783,9 +2788,10 @@ Function TriggerVaultPickupAutosave(int stageNum)
 EndFunction
 
 WorldSpace Function ResolveHostWorld()
-{Task 1i (#858 F7): Resolve live host exterior worldspace dynamically from persistent ExitAnchorId (0x0A775B, flags=0x400)
- FIRST, using Sanctuary workbench (0x005C50, flags=0x0) only as secondary fallback.}
-    ObjectReference anchor = Game.GetFormFromFile(ExitAnchorId, CorePlugin) as ObjectReference
+{Task 1i (#858 F7): Resolve live host exterior worldspace dynamically. Candidate 2i fix 2: read from the exit target
+ (ExitTargetRef, FO4TerrainCore.esm 0x0A773F, persistent, held by no quest) FIRST, using Sanctuary workbench (0x005C50,
+ flags=0x0) only as secondary fallback. 0x0A775B is the Vault 111 map marker only (D-LIFT-18, fix 1).}
+    ObjectReference anchor = ExitTargetRef()
     if anchor != None
         WorldSpace aws = anchor.GetWorldSpace()
         if aws != None
@@ -3638,6 +3644,7 @@ Function PollSurfaceCogWait3D(Actor player)
     if !loaded
         surfaceCogRisePending = false
         Trace("surface_cog rise skipped reason=not_loaded")
+        PutPlayerOnArrivalPad(player, "not_loaded")          ; fix 2: a skipped rise leaves the player standing on the pad
     endif
     CompleteLandingFadeIn(player, surfaceCogWaitPath)
 EndFunction
@@ -4721,10 +4728,12 @@ EndFunction
 
 Function PlaySurfaceCogRise(Actor player)
     string pairId = ActiveLiftPairId
+    surfaceCogCarryArmed = false
     ObjectReference cog = EnsureSurfaceLiftCog(player)
     if cog == None || !cog.Is3DLoaded()
         surfaceCogRising = false
         Trace("surface_cog rise skipped reason=not_loaded")
+        PutPlayerOnArrivalPad(player, "not_loaded")          ; fix 2: a skipped rise leaves the player standing on the pad
         return
     endif
     string st = GetPairCogState(pairId)
@@ -4783,6 +4792,8 @@ Function PlaySurfaceCogRise(Actor player)
         if player != None && ascendRise > 0.0
             player.SetPosition(ArrivalX + MergeOffsetX, ArrivalY + MergeOffsetY, ArrivalZ - ascendRise + 0.3)
             player.SetAngle(0.0, 0.0, ArrivalHeading)
+            surfaceCogCarryArmed = true                       ; fix 2: from here every tick checks the cog carries
+            surfaceCogCarryTopZ = player.GetPositionZ()
         endif
         return
     endif
@@ -4813,8 +4824,10 @@ Function FinishSurfaceCogRise(Actor player)
     surfaceCogRising = false
     surfaceCogDone = false
     surfaceCogCarryLogged = false
+    surfaceCogCarryArmed = false
     SetPairCogState(pairId, "A")
     arrivedAt = Utility.GetCurrentRealTime()
+    PutPlayerOnArrivalPad(player, "rise_end")                ; fix 2: the arrival is declared with the player on the pad
     float pz = ArrivalZ
     if player != None
         pz = player.GetPositionZ()
@@ -4825,6 +4838,49 @@ Function FinishSurfaceCogRise(Actor player)
         Trace("lift_pair ride arrived dir=up z=" + pz + " cell=" + player.GetParentCell() + " world=" + player.GetWorldSpace())
         EmitLiftPairArrived(pairId, "up", pz)
     endif
+EndFunction
+
+bool Function SurfaceCogRiseDroppedPlayer(Actor player, float riseElapsed)
+{Candidate 2i fix 2 (D-LIFT-17, D-LIFT-06): the rise never drops the player. A carried player only goes up; a player
+ more than FallDrop below the highest point seen since the carry began is not on the cog (s4-run26/27: placed at
+ ArrivalZ - rise + 0.3, z 97.6 / 91.9 at t=2, z 71.2 when the rise ended and the arrival was declared). Then the rise
+ is skipped: the cog is reset (as the refused rise does) and the player is put on the pad. Returns true when it ended
+ the rise. Fallout 4 does not trust the moving platform alone either: vaultExitCommonWealthSCRIPT.psc:12,78-80 keeps a
+ collision platform enabled under the rider until the ride is over.}
+    if player == None || !surfaceCogCarryArmed
+        return false
+    endif
+    float cz = player.GetPositionZ()
+    if cz > surfaceCogCarryTopZ
+        surfaceCogCarryTopZ = cz
+    endif
+    if cz >= surfaceCogCarryTopZ - FallDrop
+        return false
+    endif
+    surfaceCogCarryArmed = false
+    Trace("surface_cog rise skipped reason=not_carried z=" + cz + " top_z=" + surfaceCogCarryTopZ + " t=" + riseElapsed)
+    ObjectReference cog = GetPairSurfaceCog(ActiveLiftPairId)
+    if cog != None && cog.Is3DLoaded()
+        cog.Reset()
+    endif
+    PutPlayerOnArrivalPad(player, "not_carried")
+    FinishSurfaceCogRise(player)
+    return true
+EndFunction
+
+Function PutPlayerOnArrivalPad(Actor player, string why)
+{Candidate 2i fix 2: the ride up ends, or its rise is skipped, with the player standing on the arrival pad. A player
+ off the pad (outside its radius, or 3 m or more above or below ArrivalZ) is put there through the shared placement
+ (FO4SF_Placement, as FinishSurface does); a player already on it is not moved.}
+    if player == None
+        return
+    endif
+    if Near(player, ArrivalX + MergeOffsetX, ArrivalY + MergeOffsetY, ArrivalZ, PairSurfaceCogPadRadius(ActiveLiftPairId))
+        return
+    endif
+    float fromZ = player.GetPositionZ()
+    FO4SF_Placement.SetPlayerMergedPosition(player, ArrivalX, ArrivalY, ArrivalZ, ArrivalHeading, MergeOffsetX, MergeOffsetY, "cog_pad", LogName)
+    Trace("surface_cog pad placed why=" + why + " from_z=" + fromZ + " z=" + player.GetPositionZ())
 EndFunction
 
 ObjectReference Function EnsureSurfaceLiftCog(Actor player)
@@ -5213,6 +5269,9 @@ Function CheckPairedLiftRide(Actor player)
             if !surfaceCogCarryLogged && scWait >= 2.0
                 surfaceCogCarryLogged = true
                 Trace("lift_pair rise carry t=2.0 z=" + player.GetPositionZ())
+            endif
+            if !surfaceCogDone && SurfaceCogRiseDroppedPlayer(player, scWait)
+                return
             endif
             if surfaceCogDone || scWait >= PairSurfaceAscendSeconds(pairId) + 2.0
                 FinishSurfaceCogRise(player)

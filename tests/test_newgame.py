@@ -3890,8 +3890,10 @@ class Round12Task1bAnd1iTests(unittest.TestCase):
                     return vault_anchor
                 if (fid, plg) == (0x005C50, "FO4TerrainCore.esm"):
                     return bench_ref
-                if (fid, plg) == (0x0A775B, "FO4TerrainCore.esm") and allow_anchor[0]:
-                    return exit_ref
+                if (fid, plg) == (0x0A773F, "FO4TerrainCore.esm") and allow_anchor[0]:
+                    return exit_ref                    # candidate 2i fix 2: the exit target, held by no quest
+                if (fid, plg) == (0x0A775B, "FO4TerrainCore.esm"):
+                    return SimpleNamespace(GetWorldSpace=lambda: "map_marker_world")   # must never be read for the world
                 return None
 
             ns = dict(
@@ -4109,7 +4111,8 @@ class Round12Task1bAnd1iTests(unittest.TestCase):
         self.assertFalse(c4.ns["vaultRecoveryTriggered"])
         self.assertTrue(c4.ns["deathReloadPlainBlackActive"])
 
-        # 4. Task 1i (#858 F7): ResolveHostWorld checks persistent ExitAnchorId 0x0A775B FIRST, falling back to 0x005C50
+        # 4. Task 1i (#858 F7) as changed by candidate 2i fix 2: ResolveHostWorld checks the exit target 0x0A773F
+        #    (held by no quest) FIRST, falling back to 0x005C50; the map marker 0x0A775B is not read for the world
         self.assertIs(c1.ns["ResolveHostWorld"](), c1.anchor_ws)
         c1.allow_anchor[0] = False
         self.assertIs(c1.ns["ResolveHostWorld"](), c1.bench_ws)
