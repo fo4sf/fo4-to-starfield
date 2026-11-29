@@ -526,6 +526,9 @@ bool loadingBlackCoverEnabled = false
 string loadingBlackCoverWhy = ""
 bool surfaceTriggeredLoad = false
 bool mapSetupQueued = false
+bool mapSetupRunning = false                         ; D-LIFT-16: true from the queued map setup's start until it has returned
+bool vaultAutosaveAfterMapSetup = false              ; the pod autosave waits for the running map setup (not yet requested)
+bool pickupAutosaveAfterMapSetup = false             ; the Pip-Boy pickup autosave waits for the running map setup
 string interiorLiftState = "A"
 bool interiorLiftControlReleased = false
 bool interiorBusyLogged = false
@@ -1174,7 +1177,7 @@ Function ApplyStage(int n, string by)
     elseif n == 20
         RunPodExitHook(Game.GetPlayer())
         QueueSharedMapSetup("stage_20")
-        TriggerVaultPodRecoveryAutosave(n)
+        TriggerVaultPodRecoveryAutosave(n)               ; D-LIFT-16: waits for the setup just queued (RunQueuedMapSetup requests it)
     elseif n == 40
         ClearVaultSaveLock()
         SetObjectiveCompleted(10)
@@ -2706,7 +2709,9 @@ EndFunction
 
 Function TriggerVaultPodRecoveryAutosave(int stageNum)
 {Task 1b (#853 M1): Wait until player is 3D-loaded & standing in Vault 111 (retrying via Timer 7 up to 60 skips),
- autosave once after cryo pod / looks finishes. Saving then stays allowed in Vault 111 (D-V111-13, as Fallout 4's MQ101 stage 1000).}
+ autosave once after cryo pod / looks finishes. Saving then stays allowed in Vault 111 (D-V111-13, as Fallout 4's MQ101 stage 1000).
+ D-LIFT-16: never requested while the map setup runs (Fallout 4's MQ03QuestScript.psc:126-168 requests its pod autosave
+ only after the pod animation has ended and menu mode has cleared).}
     if vaultPodAutosaved || stageNum < 10 || stageNum >= 200 || (GameModeGlobal != None && (GameModeGlobal.GetValue() as int) == 2)
         return
     endif
@@ -2715,6 +2720,20 @@ Function TriggerVaultPodRecoveryAutosave(int stageNum)
         CancelTimer(7)
         return
     endif
+    ; D-LIFT-16: the stage-20 save never carries the map setup. From stage 20 the setup is started first (a no-op once it
+    ; has been queued), and while it runs the save waits; RunQueuedMapSetup calls this again when the setup has returned.
+    if stageNum >= 20 && !mapSetupDone && !mapSetupQueued && !h00SkipMap
+        QueueSharedMapSetup("stage_20")
+    endif
+    if mapSetupRunning
+        CancelTimer(7)
+        if !vaultAutosaveAfterMapSetup
+            Trace("vault_death_recovery=autosave_wait map_setup=running stage=" + stageNum)
+        endif
+        vaultAutosaveAfterMapSetup = true
+        return
+    endif
+    vaultAutosaveAfterMapSetup = false
     if !player.Is3DLoaded() || !StandsInVault(player)
         vaultPodAutosaveSkips += 1
         Trace("vault_death_recovery=autosave_skip skips=" + vaultPodAutosaveSkips + " stage=" + stageNum)
@@ -2739,6 +2758,14 @@ Function TriggerVaultPickupAutosave(int stageNum)
     if pipboyPickupAutosaved || stageNum < 10 || stageNum >= 200 || (GameModeGlobal != None && (GameModeGlobal.GetValue() as int) == 2)
         return
     endif
+    if mapSetupRunning                                   ; D-LIFT-16: as the pod autosave, wait for the running map setup
+        if !pickupAutosaveAfterMapSetup
+            Trace("vault_death_recovery=autosave_wait map_setup=running stage=" + stageNum + " after=pipboy_pickup")
+        endif
+        pickupAutosaveAfterMapSetup = true
+        return
+    endif
+    pickupAutosaveAfterMapSetup = false
     Actor player = Game.GetPlayer()
     if player == None || player.IsDead() || !player.Is3DLoaded() || !StandsInVault(player)
         return
@@ -3897,7 +3924,8 @@ Event OnMenuOpenCloseEvent(string asMenuName, bool abOpening)
 EndEvent
 
 Function QueueSharedMapSetup(string why)
-{Non-blocking map setup: queues FO4SF_MapMarkers.PrepareKnownUndiscoveredAll via CallFunctionNoWait.}
+{Non-blocking map setup: runs FO4SF_MapMarkers.PrepareKnownUndiscoveredAll in its own thread (RunQueuedMapSetup, started
+ with CallFunctionNoWait on this quest), so the caller does not wait and mapSetupRunning says when it has returned.}
     if h00SkipMap
         Trace("h00 skipped shared map setup")
         return
@@ -3914,7 +3942,13 @@ Function QueueSharedMapSetup(string why)
         endif
     endif
     if mm != None
-        mm.CallFunctionNoWait("PrepareKnownUndiscoveredAll", new Var[0])
+        ; D-LIFT-16: was mm.CallFunctionNoWait, which left no state saying when the setup had ended, so the stage-20 autosave
+        ; was requested while it ran (s4-run26: queued rt=101.25, autosave rt=101.43, prepare_all done rt=112.05).
+        mapSetupRunning = true
+        Var[] runArgs = new Var[2]
+        runArgs[0] = mm
+        runArgs[1] = why
+        Self.CallFunctionNoWait("RunQueuedMapSetup", runArgs)
     else
         int i = 0
         while CoreMarkerIds != None && i < CoreMarkerIds.Length
@@ -3927,6 +3961,24 @@ Function QueueSharedMapSetup(string why)
     endif
     mapSetupDone = true
     Trace("map setup queued by=" + why)
+EndFunction
+
+Function RunQueuedMapSetup(ScriptObject mm, string why)
+{D-LIFT-16: the queued map setup's own thread. Waits for PrepareKnownUndiscoveredAll to return, clears mapSetupRunning,
+ then requests a vault autosave that waited for it (an event of the setup's end, not a timer).}
+    if mm != None
+        mm.CallFunction("PrepareKnownUndiscoveredAll", new Var[0])
+    endif
+    mapSetupRunning = false
+    Trace("map setup finished by=" + why)
+    if vaultAutosaveAfterMapSetup
+        vaultAutosaveAfterMapSetup = false
+        TriggerVaultPodRecoveryAutosave(GetStage())
+    endif
+    if pickupAutosaveAfterMapSetup
+        pickupAutosaveAfterMapSetup = false
+        TriggerVaultPickupAutosave(GetStage())
+    endif
 EndFunction
 
 int Function RunSharedMapSetup()
