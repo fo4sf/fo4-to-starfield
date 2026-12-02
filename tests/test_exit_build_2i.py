@@ -845,9 +845,10 @@ class RiseSwitchedOffTests(unittest.TestCase):
         env.now[0] += settle
         ns["FinishSurface"](player)
 
-    def assert_stood_on_the_pad_without_a_rise(self, env, cog_plays_before=0):
+    def assert_stood_on_the_pad_without_a_rise(self, env, cog_plays_before=0, expected_plays=(), expected_state="A"):
         ns, player = env.ns, env.player
-        self.assertEqual(env.surface_cog.plays[cog_plays_before:], [], "the cog must play nothing on arrival")
+        self.assertEqual(env.surface_cog.plays[cog_plays_before:], list(expected_plays),
+                         "the cog must play only the expected events on arrival")
         self.assertFalse(ns["surfaceCogRising"])
         self.assertFalse(ns["surfaceCogRisePending"])
         self.assertFalse(ns["surfaceCogWaiting3D"])
@@ -859,7 +860,7 @@ class RiseSwitchedOffTests(unittest.TestCase):
         self.assertTrue(arrived[0].startswith("lift_pair ride arrived dir=up z=33.25"), arrived)
         self.assertEqual(env.custom_events[-1][0], "LiftPairArrived")
         self.assertEqual(env.custom_events[-1][1][1], "up")
-        self.assertEqual(ns["GetPairCogState"]("fo4.vault111_exit"), "A")
+        self.assertEqual(ns["GetPairCogState"]("fo4.vault111_exit"), expected_state)
 
     def test_rise_off_by_default_the_player_stays_on_the_pad_and_lands(self):
         # FL-13: fails on da8ac118 (there the arrival plays StateB_Play and sets the rider ArrivalZ - rise + 0.3).
@@ -900,20 +901,37 @@ class RiseSwitchedOffTests(unittest.TestCase):
         ns["AnimEvent"](env.interior_lift, "Done")
         ns["CheckPairedLiftRide"](player)
         self.assertTrue(any(t.startswith("lift_pair ride arrived dir=down z=") for t in env.traces), env.traces)
-        # the next ride up: the cog left lowered (B) is reset to its top pose without a clip, the player stays on the pad
+        # the next ride up (state B): sends StateA_Idle behind black (no Reset(), no Play02, no extra SetPosition),
+        # holds 0.5 s before fading in, then ends on the pad without breaking the next ride down
         env.traces.clear()
         env.custom_events.clear()
         resets_before = env.surface_cog.resets
         self.ride_to_the_surface(env, settle=0.2)
-        self.assertGreater(env.surface_cog.resets, resets_before)
-        self.assertIn("lift_pair surface_cog reset state=A why=stand_in_off", env.traces)
-        self.assert_stood_on_the_pad_without_a_rise(env, cog_plays_before=1)
+        moves_after_event = len(player.moves)
+        self.assertEqual(env.surface_cog.resets, resets_before)
+        self.assertEqual(env.surface_cog.plays, ["Play01", "StateA_Idle"])
+        self.assertIn("lift_pair surface_cog top try=1 by=arrival state=B event=StateA_Idle ok=True", env.traces)
+        self.assertEqual(ns["GetPairCogState"]("fo4.vault111_exit"), "A")
+        self.assertTrue(ns["surfaceCogWaiting3D"])
+        self.assertFalse(ns["surfaceFadeInDone"])
+        env.now[0] += 0.3
+        ns["CheckPairedLiftRide"](player)
+        self.assertTrue(ns["surfaceCogWaiting3D"])
+        self.assertFalse(ns["surfaceFadeInDone"])
+        env.now[0] += 0.25
+        ns["CheckPairedLiftRide"](player)
+        self.assertEqual(len(player.moves), moves_after_event)
+        self.assertFalse(any("surface_cog play " in t or "pad placed" in t for t in env.traces), env.traces)
+        hold_idx = next(i for i, t in enumerate(env.traces) if t.startswith("lift_pair surface_cog top hold "))
+        fade_idx = next(i for i, t in enumerate(env.traces) if t.startswith("fade in by=story_landing"))
+        self.assertLess(hold_idx, fade_idx)
+        self.assert_stood_on_the_pad_without_a_rise(env, cog_plays_before=1, expected_plays=("StateA_Idle",), expected_state="A")
         env.now[0] += 0.3
         ns["CheckPairedLiftRide"](player)
         self.assertFalse(any(t.startswith("fell z=") for t in env.traces), env.traces)
         # and the ride down after it is accepted again from state A
         self.assertTrue(ns["StartPairedLiftRide"](player, True))
-        self.assertEqual(env.surface_cog.plays, ["Play01", "Play01"])
+        self.assertEqual(env.surface_cog.plays, ["Play01", "StateA_Idle", "Play01"])
 
     def test_a_dead_player_is_never_moved_and_never_lands(self):
         # s4-run41: "Cannot move the player because they are dead" after the put-back and the fall fallback, then
@@ -981,6 +999,388 @@ class RiseSwitchedOffTests(unittest.TestCase):
         self.assertTrue(any(t.startswith("landed z=33.253544 confirmed=True fallback=False") for t in env.traces),
                         env.traces)
         self.assertEqual(env.cur_stage[0], 200)
+
+
+class Repair3CogTopEventTests(unittest.TestCase):
+    """Candidate 2i Repair 3 (2 Dec 2026): put a lowered surface cog back at its top with StateA_Idle.
+
+    Measured (FL-01, probes 1-2): Reset() does not raise a lowered cog (6 of 6); PlayAnimation("StateA_Idle") puts it
+    back at its top in under 1 s (6 of 6), leaving a player on the hatch on the cog's rim (~2.4 m from pad centre,
+    fact 5); a set-position in the same batch does not hold (0 of 2, fact 6); Play01 is taken afterwards (fact 7).
+    Offline only: what PlayAnimation returns for StateA_Idle is assumed True on a lowered cog and False at top.
+    """
+
+    _compile_harness = exit_arrival.G7AndG12eLiftOrderAndFadeTests._compile_harness
+    _build_env = exit_arrival.G7AndG12eLiftOrderAndFadeTests._build_env
+
+    def _prepare_surface_arrival(self, env, state="B", lowered=True):
+        ns, player = env.ns, env.player
+        env.cur_stage[0] = 200
+        ns["applied"] = 200
+        ns["SetPairCogState"]("fo4.vault111_exit", state)
+        env.surface_cog.lowered = lowered
+        player.interior = False
+        player.world = env.surface_world
+        player.cell = env.core_cell
+        player.pos = PAD
+        ns["surfaceMovedAt"] = env.now[0]
+        ns["liftPairTransferred"] = True
+        ns["liftPairTransferPending"] = True
+        ns["SetLoadingBlackCover"](True, "surface")
+        ns["RegisterStartLoadingHook"](True)
+
+    def test_state_b_arrival_sends_statea_idle_holds_0_5s_no_reset_no_play02_no_extra_setpos_and_rim_stays_unmoved(self):
+        env = self._build_env(rise_shown=None)
+        ns, player = env.ns, env.player
+        self._prepare_surface_arrival(env, state="B", lowered=True)
+        ns["FinishSurface"](player)
+        self.assertEqual([t for t in env.traces if t.startswith("lift_pair surface_cog wait_3d ")],
+                         ["lift_pair surface_cog wait_3d n=1 loaded=True"])
+        self.assertEqual(env.surface_cog.plays, ["StateA_Idle"])
+        self.assertEqual(env.surface_cog.resets, 0)
+        self.assertEqual(ns["GetPairCogState"]("fo4.vault111_exit"), "A")
+        self.assertTrue(ns["surfaceCogWaiting3D"])
+        self.assertFalse(ns["surfaceFadeInDone"])
+        # Simulate player pushed onto the cog rim (~2.42 m from pad centre, fact 5): within 3.2 m radius, not re-centred
+        player.pos = (PAD[0] - 1.42, PAD[1] - 1.96, PAD[2] + 0.64)
+        moves_before_hold = len(player.moves)
+        env.now[0] += 0.3
+        ns["CheckPairedLiftRide"](player)
+        self.assertTrue(ns["surfaceCogWaiting3D"])
+        self.assertFalse(ns["surfaceFadeInDone"])
+        env.now[0] += 0.25
+        ns["CheckPairedLiftRide"](player)
+        self.assertFalse(ns["surfaceCogWaiting3D"])
+        self.assertTrue(ns["surfaceFadeInDone"])
+        self.assertEqual(len(player.moves), moves_before_hold)
+        self.assertNotIn("Play02", env.surface_cog.plays)
+        self.assertEqual([t for t in env.traces if t.startswith("lift_pair surface_cog wait_3d ")],
+                         ["lift_pair surface_cog wait_3d n=1 loaded=True"])
+        hold_idx = next(i for i, t in enumerate(env.traces) if t.startswith("lift_pair surface_cog top hold "))
+        fade_idx = next(i for i, t in enumerate(env.traces) if t.startswith("fade in by=story_landing"))
+        self.assertLess(hold_idx, fade_idx)
+        self.assertIn("pad_dist=", env.traces[hold_idx])
+        self.assertFalse(any("surface_cog play " in t or "pad placed" in t for t in env.traces), env.traces)
+
+    def test_state_b_arrival_false_false_true_turns_state_a_on_third_call_and_still_holds(self):
+        env = self._build_env(rise_shown=None)
+        ns, player = env.ns, env.player
+        env.surface_cog.reject_clips.add("StateA_Idle")
+        self._prepare_surface_arrival(env, state="B", lowered=True)
+        ns["FinishSurface"](player)
+        self.assertEqual(env.surface_cog.plays, ["StateA_Idle"])
+        self.assertIn("lift_pair surface_cog top try=1 by=arrival state=B event=StateA_Idle ok=False", env.traces)
+        self.assertEqual(ns["GetPairCogState"]("fo4.vault111_exit"), "B")
+        # Poll under 0.5 s does not send try 2 yet
+        env.now[0] += 0.3
+        ns["PollSurfaceCogWait3D"](player)
+        self.assertEqual(env.surface_cog.plays, ["StateA_Idle"])
+        # At >= 0.5 s try 2 runs and fails -> still B
+        env.now[0] += 0.25
+        ns["PollSurfaceCogWait3D"](player)
+        self.assertEqual(env.surface_cog.plays, ["StateA_Idle", "StateA_Idle"])
+        self.assertIn("lift_pair surface_cog top try=2 by=arrival state=B event=StateA_Idle ok=False", env.traces)
+        self.assertEqual(ns["GetPairCogState"]("fo4.vault111_exit"), "B")
+        # Try 3 succeeds -> state becomes A, fade-in still holds >= 0.5 s
+        env.surface_cog.reject_clips.discard("StateA_Idle")
+        env.now[0] += 0.5
+        ns["PollSurfaceCogWait3D"](player)
+        self.assertEqual(env.surface_cog.plays, ["StateA_Idle", "StateA_Idle", "StateA_Idle"])
+        self.assertIn("lift_pair surface_cog top try=3 by=arrival state=B event=StateA_Idle ok=True", env.traces)
+        self.assertEqual(ns["GetPairCogState"]("fo4.vault111_exit"), "A")
+        self.assertTrue(ns["surfaceCogWaiting3D"])
+        self.assertFalse(ns["surfaceFadeInDone"])
+        env.now[0] += 0.3
+        ns["PollSurfaceCogWait3D"](player)
+        self.assertFalse(ns["surfaceFadeInDone"])
+        env.now[0] += 0.25
+        ns["PollSurfaceCogWait3D"](player)
+        self.assertTrue(ns["surfaceFadeInDone"])
+        self.assertTrue(any(t.startswith("lift_pair surface_cog top hold ") for t in env.traces), env.traces)
+
+    def test_state_b_arrival_three_falses_logs_timeout_keeps_state_b_and_finishes_on_same_poll(self):
+        env = self._build_env(rise_shown=None)
+        ns, player = env.ns, env.player
+        env.surface_cog.reject_clips.add("StateA_Idle")
+        self._prepare_surface_arrival(env, state="B", lowered=True)
+        ns["FinishSurface"](player)
+        env.now[0] += 0.55
+        ns["PollSurfaceCogWait3D"](player)
+        self.assertFalse(ns["surfaceFadeInDone"])
+        env.now[0] += 0.55
+        ns["PollSurfaceCogWait3D"](player)
+        self.assertEqual(env.surface_cog.plays, ["StateA_Idle", "StateA_Idle", "StateA_Idle"])
+        self.assertTrue(any(t.startswith("lift_pair surface_cog top timeout tries=3 waited=") and t.endswith(" state=B")
+                            for t in env.traces), env.traces)
+        self.assertEqual(ns["GetPairCogState"]("fo4.vault111_exit"), "B")
+        self.assertFalse(ns["surfaceCogWaiting3D"])
+        self.assertTrue(ns["surfaceFadeInDone"])
+        self.assertIn("surface_cog rise skipped reason=stand_in_off", env.traces)
+
+    def test_state_b_arrival_dead_player_before_try1_and_during_hold_stops_without_extra_event(self):
+        # (a) Dead right after wait_3d (before try 1)
+        env = self._build_env(rise_shown=None)
+        ns, player = env.ns, env.player
+        env.cur_stage[0] = 40
+        ns["applied"] = 40
+        ns["SetPairCogState"]("fo4.vault111_exit", "B")
+        env.surface_cog.lowered = True
+        player.interior = False
+        player.world = env.surface_world
+        player.cell = env.core_cell
+        player.pos = PAD
+        player.dead = True
+        ns["arrivalWorld"] = env.surface_world
+        ns["arrivedAt"] = env.now[0]
+        ns["BeginSurfaceCogWait3D"](player, "loading_close")
+        self.assertEqual(env.surface_cog.plays, [])
+        self.assertIn("lift_pair surface_cog top not_sent by=arrival state=B reason=dead", env.traces)
+        self.assertEqual(ns["GetPairCogState"]("fo4.vault111_exit"), "B")
+        self.assertFalse(ns["surfaceCogWaiting3D"])
+        self.assertTrue(ns["surfaceFadeInDone"])
+        self.assertFalse(any(t.startswith("lift_pair ride arrived") for t in env.traces), env.traces)
+
+        # (b) Dead during 0.5 s hold after try 1 succeeded
+        env2 = self._build_env(rise_shown=None)
+        ns2, p2 = env2.ns, env2.player
+        env2.cur_stage[0] = 40
+        ns2["applied"] = 40
+        ns2["SetPairCogState"]("fo4.vault111_exit", "B")
+        env2.surface_cog.lowered = True
+        p2.interior = False
+        p2.world = env2.surface_world
+        p2.cell = env2.core_cell
+        p2.pos = PAD
+        ns2["arrivalWorld"] = env2.surface_world
+        ns2["arrivedAt"] = env2.now[0]
+        ns2["BeginSurfaceCogWait3D"](p2, "loading_close")
+        self.assertEqual(env2.surface_cog.plays, ["StateA_Idle"])
+        self.assertTrue(ns2["surfaceCogWaiting3D"])
+        p2.dead = True
+        env2.now[0] += 0.6
+        ns2["PollSurfaceCogWait3D"](p2)
+        self.assertIn("lift_pair surface_cog top not_sent by=arrival state=A reason=dead", env2.traces)
+        self.assertEqual(ns2["GetPairCogState"]("fo4.vault111_exit"), "A")
+        self.assertFalse(any(t.startswith("lift_pair surface_cog top hold ") for t in env2.traces), env2.traces)
+        self.assertFalse(ns2["surfaceCogWaiting3D"])
+        self.assertTrue(ns2["surfaceFadeInDone"])
+        self.assertFalse(any(t.startswith("lift_pair ride arrived") for t in env2.traces), env2.traces)
+
+    def test_state_b_not_loaded_and_exit_fallback_write_not_sent_while_state_a_writes_nothing_new(self):
+        # State B + not_loaded
+        env = self._build_env(rise_shown=None)
+        ns, player = env.ns, env.player
+        env.surface_cog.loaded = False
+        self._prepare_surface_arrival(env, state="B", lowered=True)
+        ns["FinishSurface"](player)
+        env.now[0] += 3.1
+        ns["PollSurfaceCogWait3D"](player)
+        self.assertEqual(env.surface_cog.plays, [])
+        self.assertEqual(ns["GetPairCogState"]("fo4.vault111_exit"), "B")
+        self.assertIn("lift_pair surface_cog top not_sent by=arrival state=B reason=not_loaded", env.traces)
+
+        # State B + exit_fallback
+        env2 = self._build_env(rise_shown=None)
+        ns2, p2 = env2.ns, env2.player
+        ns2["exitUsedFallback"] = True
+        self._prepare_surface_arrival(env2, state="B", lowered=True)
+        ns2["FinishSurface"](p2)
+        self.assertEqual(env2.surface_cog.plays, [])
+        self.assertEqual(ns2["GetPairCogState"]("fo4.vault111_exit"), "B")
+        self.assertIn("lift_pair surface_cog top not_sent by=arrival state=B reason=exit_fallback", env2.traces)
+
+        # State A writes nothing new for either
+        for fallback in (False, True):
+            env3 = self._build_env(rise_shown=None)
+            ns3, p3 = env3.ns, env3.player
+            ns3["exitUsedFallback"] = fallback
+            env3.surface_cog.loaded = False
+            self._prepare_surface_arrival(env3, state="A", lowered=False)
+            ns3["FinishSurface"](p3)
+            if not fallback:
+                env3.now[0] += 3.1
+                ns3["PollSurfaceCogWait3D"](p3)
+            self.assertFalse(any("surface_cog top" in t for t in env3.traces), env3.traces)
+
+    def test_poll_busy_guard_keeps_wait_3d_and_helper_call_single(self):
+        env = self._build_env(rise_shown=None)
+        ns, player = env.ns, env.player
+        self._prepare_surface_arrival(env, state="B", lowered=True)
+        ns["surfaceCogWaiting3D"] = True
+        ns["surfaceCogPollBusy"] = True
+        ns["PollSurfaceCogWait3D"](player)
+        self.assertEqual(env.surface_cog.plays, [])
+        self.assertEqual(ns["surfaceCogWaitTicks"], 0)
+        self.assertFalse(any("wait_3d" in t for t in env.traces), env.traces)
+
+    def test_state_b_arrival_driven_only_through_timer_handler_from_setpos_to_fade_in(self):
+        env = self._build_env(rise_shown=None)
+        ns, player = env.ns, env.player
+        ns["EnsureLoadHookRegistered"] = lambda *_: None
+        ns["CheckReturnLift"] = lambda *_: None
+        self._prepare_surface_arrival(env, state="B", lowered=True)
+        # Advance through FinishSurface -> BeginSurfaceCogWait3D -> StateA_Idle -> top hold -> CompleteLandingFadeIn
+        # calling ONLY TimerEvent(1)
+        for _ in range(10):
+            ns["TimerEvent"](1)
+            if ns["surfaceFadeInDone"]:
+                break
+            env.now[0] += 0.2
+        self.assertTrue(ns["surfaceFadeInDone"], env.traces)
+        self.assertFalse(ns["surfaceCogWaiting3D"])
+        self.assertEqual(env.surface_cog.plays, ["StateA_Idle"])
+        self.assertEqual(ns["GetPairCogState"]("fo4.vault111_exit"), "A")
+        self.assertTrue(any(t.startswith("lift_pair surface_cog top hold ") for t in env.traces), env.traces)
+        self.assertIn("surface_cog rise skipped reason=stand_in_off", env.traces)
+
+    def test_settle_lines_fire_once_each_at_5_15_30s_from_timer1_and_stop_after_load(self):
+        env = self._build_env(rise_shown=None)
+        ns, player = env.ns, env.player
+        ns["EnsureLoadHookRegistered"] = lambda *_: None
+        ns["CheckReturnLift"] = lambda *_: None
+        self._prepare_surface_arrival(env, state="B", lowered=True)
+        ns["FinishSurface"](player)
+        env.now[0] += 0.6
+        ns["TimerEvent"](1)
+        self.assertTrue(ns["surfaceFadeInDone"])
+        arrived_at = ns["arrivedAt"]
+        env.traces.clear()
+
+        env.now[0] = arrived_at + 4.9
+        ns["TimerEvent"](1)
+        self.assertEqual([t for t in env.traces if t.startswith("lift_pair surface_cog settle ")], [])
+
+        env.now[0] = arrived_at + 5.1
+        ns["TimerEvent"](1)
+        ns["TimerEvent"](1)
+        settle = [t for t in env.traces if t.startswith("lift_pair surface_cog settle ")]
+        self.assertEqual(len(settle), 1, settle)
+        self.assertIn("pad_dist=", settle[0])
+        self.assertIn("state=A", settle[0])
+
+        # Stage-200 settle still logs even when another ride sub-branch is active
+        ns["liftPairActive"] = True
+        env.now[0] = arrived_at + 15.2
+        ns["TimerEvent"](1)
+        ns["liftPairActive"] = False
+        settle = [t for t in env.traces if t.startswith("lift_pair surface_cog settle ")]
+        self.assertEqual(len(settle), 2, settle)
+
+        env.now[0] = arrived_at + 30.3
+        ns["TimerEvent"](1)
+        ns["TimerEvent"](1)
+        settle = [t for t in env.traces if t.startswith("lift_pair surface_cog settle ")]
+        self.assertEqual(len(settle), 3, settle)
+
+        # RecoverPairedLiftOnLoad ends the settle log across loads
+        ns["FinishSurface"](player)
+        env.now[0] += 0.6
+        ns["TimerEvent"](1)
+        env.traces.clear()
+        ns["RecoverPairedLiftOnLoad"](player)
+        env.now[0] += 35.0
+        ns["TimerEvent"](1)
+        self.assertEqual([t for t in env.traces if t.startswith("lift_pair surface_cog settle ")], [])
+
+    def test_refused_ride_down_sends_statea_idle_waits_1s_prints_real_state_and_gap_and_second_refusal_keeps_state_b(self):
+        # 1) Lowered cog with script believing A -> Play01 refused -> StateA_Idle -> Wait(1.0) -> Play01 accepted
+        env = self._build_env(rise_shown=None)
+        ns, player = env.ns, env.player
+        env.cur_stage[0] = 200
+        player.interior = False
+        player.world = env.surface_world
+        player.cell = env.core_cell
+        player.pos = PAD
+        env.surface_cog.lowered = True
+        ns["SetPairCogState"]("fo4.vault111_exit", "A")
+        waits = []
+        ns["Utility"] = SimpleNamespace(
+            GetCurrentRealTime=lambda: env.now[0],
+            Wait=lambda dt: (waits.append(dt), env.now.__setitem__(0, env.now[0] + dt)),
+        )
+        self.assertTrue(ns["StartPairedLiftRide"](player, True))
+        self.assertEqual(env.surface_cog.resets, 0)
+        self.assertEqual(env.surface_cog.plays, ["Play01", "StateA_Idle", "Play01"])
+        self.assertIn(1.0, waits)
+        self.assertIn("lift_pair surface_cog top try=1 by=ride_refused state=B event=StateA_Idle ok=True", env.traces)
+        self.assertIn("lift_pair surface_cog play state=A event=Play01 ok=True gap=1.0", env.traces)
+        self.assertEqual(ns["GetPairCogState"]("fo4.vault111_exit"), "B")
+
+        # 2) Second Play01 also refused -> sets state B before FailPairedLift -> ResetSurfaceLiftCog keeps state B
+        env2 = self._build_env(rise_shown=None)
+        ns2, p2 = env2.ns, env2.player
+        env2.cur_stage[0] = 200
+        p2.interior = False
+        p2.world = env2.surface_world
+        p2.cell = env2.core_cell
+        p2.pos = PAD
+        env2.surface_cog.lowered = True
+        env2.surface_cog.reject_clips.add("Play01")
+        ns2["SetPairCogState"]("fo4.vault111_exit", "A")
+        self.assertFalse(ns2["StartPairedLiftRide"](p2, True))
+        self.assertEqual(env2.surface_cog.resets, 0)
+        self.assertIn("lift_pair surface_cog play state=A event=Play01 ok=False gap=1.0", env2.traces)
+        self.assertIn("lift_pair surface_cog top not_sent by=failure state=B reason=failure_path", env2.traces)
+        self.assertEqual(ns2["GetPairCogState"]("fo4.vault111_exit"), "B")
+
+        # 3) StateA_Idle refused on retry -> second play prints real state=B (not literal A) and leaves B
+        env3 = self._build_env(rise_shown=None)
+        ns3, p3 = env3.ns, env3.player
+        env3.cur_stage[0] = 200
+        p3.interior = False
+        p3.world = env3.surface_world
+        p3.cell = env3.core_cell
+        p3.pos = PAD
+        env3.surface_cog.lowered = True
+        env3.surface_cog.reject_clips.add("StateA_Idle")
+        env3.surface_cog.reject_clips.add("Play01")
+        ns3["SetPairCogState"]("fo4.vault111_exit", "A")
+        self.assertFalse(ns3["StartPairedLiftRide"](p3, True))
+        self.assertIn("lift_pair surface_cog play state=B event=Play01 ok=False gap=1.0", env3.traces)
+        self.assertEqual(ns3["GetPairCogState"]("fo4.vault111_exit"), "B")
+
+        # 4) Refused ride UP still waits 0.25 s, not 1.0 s
+        env4 = self._build_env(rise_shown=None)
+        ns4, p4 = env4.ns, env4.player
+        env4.interior_lift.accept_clips = False
+        waits_up = []
+        ns4["Utility"] = SimpleNamespace(
+            GetCurrentRealTime=lambda: env4.now[0],
+            Wait=lambda dt: (waits_up.append(dt), env4.now.__setitem__(0, env4.now[0] + dt)),
+        )
+        self.assertFalse(ns4["StartPairedLiftRide"](p4, False))
+        self.assertIn(0.25, waits_up)
+        self.assertNotIn(1.0, waits_up)
+
+    def test_reset_surface_lift_cog_sends_nothing_on_either_switch_setting(self):
+        for rise_shown in (None, True):
+            env = self._build_env(rise_shown=rise_shown)
+            ns = env.ns
+            ns["SetPairSurfaceCog"]("fo4.vault111_exit", env.surface_cog)
+            ns["SetPairCogState"]("fo4.vault111_exit", "B")
+            ns["ResetSurfaceLiftCog"]()
+            self.assertEqual(env.surface_cog.plays, [])
+            self.assertEqual(env.surface_cog.resets, 0)
+            self.assertEqual(ns["GetPairCogState"]("fo4.vault111_exit"), "B")
+            self.assertIn("lift_pair surface_cog top not_sent by=failure state=B reason=failure_path", env.traces)
+
+            env.traces.clear()
+            ns["SetPairCogState"]("fo4.vault111_exit", "A")
+            ns["ResetSurfaceLiftCog"](False)
+            self.assertEqual(env.surface_cog.plays, [])
+            self.assertEqual(env.surface_cog.resets, 0)
+            self.assertEqual(env.traces, [])
+
+    def test_state_a_arrival_unchanged_and_writes_no_top_lines(self):
+        env = self._build_env(rise_shown=None)
+        ns, player = env.ns, env.player
+        self._prepare_surface_arrival(env, state="A", lowered=False)
+        ns["FinishSurface"](player)
+        self.assertFalse(ns["surfaceCogWaiting3D"])
+        self.assertTrue(ns["surfaceFadeInDone"])
+        self.assertEqual(env.surface_cog.plays, [])
+        self.assertFalse(any("surface_cog top" in t for t in env.traces), env.traces)
+        self.assertFalse(any("surface_cog play " in t or "pad placed" in t for t in env.traces), env.traces)
 
 
 if __name__ == "__main__":

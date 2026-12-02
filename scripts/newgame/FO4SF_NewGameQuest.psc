@@ -524,6 +524,15 @@ bool surfaceCogWaiting3D = false
 float surfaceCogWaitStartedAt = 0.0
 int surfaceCogWaitTicks = 0
 string surfaceCogWaitPath = "loading_close"
+bool surfaceCogPollBusy = false
+int surfaceCogTopTries = 0
+float surfaceCogTopFirstAt = 0.0
+float surfaceCogTopLastAt = 0.0
+bool surfaceCogTopAccepted = false
+float surfaceCogTopAcceptedAt = 0.0
+bool surfaceCogSettle5Logged = true
+bool surfaceCogSettle15Logged = true
+bool surfaceCogSettle30Logged = true
 bool loadingBlackCoverEnabled = false
 string loadingBlackCoverWhy = ""
 bool surfaceTriggeredLoad = false
@@ -1432,6 +1441,39 @@ Event OnTimer(int aiTimerID)
     elseif stage == 40
         CheckLanding(player)
     elseif stage == 200
+        if arrivedAt > 0.0 && (!surfaceCogSettle5Logged || !surfaceCogSettle15Logged || !surfaceCogSettle30Logged)
+            float settleT = Utility.GetCurrentRealTime() - arrivedAt
+            bool doSettle5 = !surfaceCogSettle5Logged && settleT >= 5.0
+            bool doSettle15 = !surfaceCogSettle15Logged && settleT >= 15.0
+            bool doSettle30 = !surfaceCogSettle30Logged && settleT >= 30.0
+            if doSettle5 || doSettle15 || doSettle30
+                float sxSettle = 0.0
+                float sySettle = 0.0
+                float szSettle = 0.0
+                float sPadDist = 0.0
+                if player != None
+                    sxSettle = player.GetPositionX()
+                    sySettle = player.GetPositionY()
+                    szSettle = player.GetPositionZ()
+                    float sdx = sxSettle - (ArrivalX + MergeOffsetX)
+                    float sdy = sySettle - (ArrivalY + MergeOffsetY)
+                    sPadDist = Math.sqrt(sdx * sdx + sdy * sdy)
+                endif
+                string sCogSt = GetPairCogState(ActiveLiftPairId)
+                if doSettle5
+                    surfaceCogSettle5Logged = true
+                    Trace("lift_pair surface_cog settle t=" + settleT + " pos=" + sxSettle + " " + sySettle + " " + szSettle + " pad_dist=" + sPadDist + " state=" + sCogSt)
+                endif
+                if doSettle15
+                    surfaceCogSettle15Logged = true
+                    Trace("lift_pair surface_cog settle t=" + settleT + " pos=" + sxSettle + " " + sySettle + " " + szSettle + " pad_dist=" + sPadDist + " state=" + sCogSt)
+                endif
+                if doSettle30
+                    surfaceCogSettle30Logged = true
+                    Trace("lift_pair surface_cog settle t=" + settleT + " pos=" + sxSettle + " " + sySettle + " " + szSettle + " pad_dist=" + sPadDist + " state=" + sCogSt)
+                endif
+            endif
+        endif
         if liftPairActive || liftPairTransferPending || surfaceMovedAt > 0.0 || landingAwaitingFadeIn || surfaceCogWaiting3D || surfaceCogRising || interiorLiftDescending
             CheckPairedLiftRide(player)
         else
@@ -2077,6 +2119,12 @@ Function Surface(Actor player)
     surfaceCogWaiting3D = false
     surfaceCogWaitTicks = 0
     surfaceCogWaitStartedAt = 0.0
+    surfaceCogPollBusy = false
+    surfaceCogTopTries = 0
+    surfaceCogTopFirstAt = 0.0
+    surfaceCogTopLastAt = 0.0
+    surfaceCogTopAccepted = false
+    surfaceCogTopAcceptedAt = 0.0
     surfaceCogRisePending = false
     surfaceCogRising = false
     surfaceCogDone = false
@@ -2181,6 +2229,9 @@ Function FinishSurface(Actor player)
         arrivalWorld = afterWorld
         surfaceMovedAt = 0.0
         arrivedAt = Utility.GetCurrentRealTime()
+        surfaceCogSettle5Logged = false
+        surfaceCogSettle15Logged = false
+        surfaceCogSettle30Logged = false
         ApplyArrivalWeather()
         bool wasPaired = liftPairTransferPending || liftPairTransferred
         liftPairTransferPending = false
@@ -2444,6 +2495,12 @@ Function FailExit(string reason)
     surfaceCogDone = false
     surfaceCogCarryLogged = false
     surfaceCogWaiting3D = false
+    surfaceCogPollBusy = false
+    surfaceCogTopTries = 0
+    surfaceCogTopFirstAt = 0.0
+    surfaceCogTopLastAt = 0.0
+    surfaceCogTopAccepted = false
+    surfaceCogTopAcceptedAt = 0.0
     liftPairUpArriveEventPending = false
     landingAwaitingFadeIn = false
     interiorLiftControlReleased = false
@@ -3616,6 +3673,9 @@ Function BeginSurfaceCogWait3D(Actor player, string path)
         surfaceCogRisePending = false
         surfaceCogWaiting3D = false
         Trace("surface_cog rise skipped reason=fallback")
+        if !SurfaceCogRiseShown() && GetPairCogState(ActiveLiftPairId) != "A"
+            Trace("lift_pair surface_cog top not_sent by=arrival state=" + GetPairCogState(ActiveLiftPairId) + " reason=exit_fallback")
+        endif
         CompleteLandingFadeIn(player, path)
         return
     endif
@@ -3630,31 +3690,147 @@ Function BeginSurfaceCogWait3D(Actor player, string path)
     surfaceCogWaitStartedAt = Utility.GetCurrentRealTime()
     surfaceCogWaitTicks = 0
     surfaceCogWaitPath = path
+    surfaceCogPollBusy = false
+    surfaceCogTopTries = 0
+    surfaceCogTopFirstAt = 0.0
+    surfaceCogTopLastAt = 0.0
+    surfaceCogTopAccepted = false
+    surfaceCogTopAcceptedAt = 0.0
     PollSurfaceCogWait3D(player)
 EndFunction
 
 Function PollSurfaceCogWait3D(Actor player)
-    if !surfaceCogWaiting3D
+    if !surfaceCogWaiting3D || surfaceCogPollBusy
         return
     endif
+    surfaceCogPollBusy = true
     if player == None
         player = Game.GetPlayer()
     endif
-    surfaceCogWaitTicks += 1
-    ObjectReference cog = EnsureSurfaceLiftCog(player)
-    bool loaded = cog != None && cog.Is3DLoaded()
-    float waited = Utility.GetCurrentRealTime() - surfaceCogWaitStartedAt
-    if !loaded && waited < 3.0
+    string pairId = ActiveLiftPairId
+    ObjectReference cog = None
+    if surfaceCogTopTries == 0
+        surfaceCogWaitTicks += 1
+        cog = EnsureSurfaceLiftCog(player)
+        bool loaded = cog != None && cog.Is3DLoaded()
+        float waited = Utility.GetCurrentRealTime() - surfaceCogWaitStartedAt
+        if !loaded && waited < 3.0
+            surfaceCogPollBusy = false
+            return
+        endif
+        Trace("lift_pair surface_cog wait_3d n=" + surfaceCogWaitTicks + " loaded=" + loaded)
+        if !loaded
+            surfaceCogWaiting3D = false
+            surfaceCogRisePending = false
+            Trace("surface_cog rise skipped reason=not_loaded")
+            if !SurfaceCogRiseShown() && GetPairCogState(pairId) != "A"
+                Trace("lift_pair surface_cog top not_sent by=arrival state=" + GetPairCogState(pairId) + " reason=not_loaded")
+            endif
+            PutPlayerOnArrivalPad(player, "not_loaded")          ; fix 2: a skipped rise leaves the player standing on the pad
+            surfaceCogPollBusy = false
+            CompleteLandingFadeIn(player, surfaceCogWaitPath)
+            return
+        endif
+        if SurfaceCogRiseShown() || GetPairCogState(pairId) == "A"
+            surfaceCogWaiting3D = false
+            surfaceCogPollBusy = false
+            CompleteLandingFadeIn(player, surfaceCogWaitPath)
+            return
+        endif
+        if player != None && player.IsDead()
+            Trace("lift_pair surface_cog top not_sent by=arrival state=" + GetPairCogState(pairId) + " reason=dead")
+            surfaceCogWaiting3D = false
+            surfaceCogPollBusy = false
+            CompleteLandingFadeIn(player, surfaceCogWaitPath)
+            return
+        endif
+        surfaceCogTopTries = 1
+        float now1 = Utility.GetCurrentRealTime()
+        surfaceCogTopFirstAt = now1
+        surfaceCogTopLastAt = now1
+        bool ok1 = SendSurfaceCogToTop(cog, 1, "arrival")
+        if ok1
+            surfaceCogTopAccepted = true
+            surfaceCogTopAcceptedAt = Utility.GetCurrentRealTime()
+        else
+            surfaceCogTopLastAt = Utility.GetCurrentRealTime()
+        endif
+        surfaceCogPollBusy = false
         return
     endif
-    surfaceCogWaiting3D = false
-    Trace("lift_pair surface_cog wait_3d n=" + surfaceCogWaitTicks + " loaded=" + loaded)
-    if !loaded
-        surfaceCogRisePending = false
-        Trace("surface_cog rise skipped reason=not_loaded")
-        PutPlayerOnArrivalPad(player, "not_loaded")          ; fix 2: a skipped rise leaves the player standing on the pad
+    if player != None && player.IsDead()
+        Trace("lift_pair surface_cog top not_sent by=arrival state=" + GetPairCogState(pairId) + " reason=dead")
+        surfaceCogWaiting3D = false
+        surfaceCogTopTries = 0
+        surfaceCogTopFirstAt = 0.0
+        surfaceCogTopLastAt = 0.0
+        surfaceCogTopAccepted = false
+        surfaceCogTopAcceptedAt = 0.0
+        surfaceCogPollBusy = false
+        CompleteLandingFadeIn(player, surfaceCogWaitPath)
+        return
     endif
-    CompleteLandingFadeIn(player, surfaceCogWaitPath)
+    float now = Utility.GetCurrentRealTime()
+    if surfaceCogTopAccepted
+        float heldFor = now - surfaceCogTopAcceptedAt
+        if heldFor < 0.5
+            surfaceCogPollBusy = false
+            return
+        endif
+        float px = 0.0
+        float py = 0.0
+        float pz = 0.0
+        float padDist = 0.0
+        if player != None
+            px = player.GetPositionX()
+            py = player.GetPositionY()
+            pz = player.GetPositionZ()
+            float pdx = px - (ArrivalX + MergeOffsetX)
+            float pdy = py - (ArrivalY + MergeOffsetY)
+            padDist = Math.sqrt(pdx * pdx + pdy * pdy)
+        endif
+        ; Declared fixed wait (FL-05): FO4 waits 0.5 s before fade-in (Vault111AlwaysEnableControlsScript.psc:13),
+        ; cog top in place within 0.6 s (fact 4), script can read no cog state. Reading only, not a verdict (fact 11).
+        Trace("lift_pair surface_cog top hold t=" + heldFor + " pos=" + px + " " + py + " " + pz + " pad_dist=" + padDist)
+        surfaceCogWaiting3D = false
+        surfaceCogTopTries = 0
+        surfaceCogTopFirstAt = 0.0
+        surfaceCogTopLastAt = 0.0
+        surfaceCogTopAccepted = false
+        surfaceCogTopAcceptedAt = 0.0
+        surfaceCogPollBusy = false
+        CompleteLandingFadeIn(player, surfaceCogWaitPath)
+        return
+    endif
+    ; Declared fixed retry spacing (FL-05): >= 0.5 s between tries, up to 3 calls total.
+    if now - surfaceCogTopLastAt < 0.5
+        surfaceCogPollBusy = false
+        return
+    endif
+    surfaceCogTopTries += 1
+    cog = EnsureSurfaceLiftCog(player)
+    bool okNext = SendSurfaceCogToTop(cog, surfaceCogTopTries, "arrival")
+    if okNext
+        surfaceCogTopAccepted = true
+        surfaceCogTopAcceptedAt = Utility.GetCurrentRealTime()
+        surfaceCogPollBusy = false
+        return
+    endif
+    surfaceCogTopLastAt = Utility.GetCurrentRealTime()
+    if surfaceCogTopTries >= 3
+        float topWaited = surfaceCogTopLastAt - surfaceCogTopFirstAt
+        Trace("lift_pair surface_cog top timeout tries=3 waited=" + topWaited + " state=" + GetPairCogState(pairId))
+        surfaceCogWaiting3D = false
+        surfaceCogTopTries = 0
+        surfaceCogTopFirstAt = 0.0
+        surfaceCogTopLastAt = 0.0
+        surfaceCogTopAccepted = false
+        surfaceCogTopAcceptedAt = 0.0
+        surfaceCogPollBusy = false
+        CompleteLandingFadeIn(player, surfaceCogWaitPath)
+        return
+    endif
+    surfaceCogPollBusy = false
 EndFunction
 
 Function ReleaseStoryLandingFade()
@@ -4712,25 +4888,37 @@ Function EmitLiftPairArrived(string pairId, string dir, float z)
     Trace("lift_pair event name=LiftPairArrived pair=" + pairId + " dir=" + dir + " z=" + z)
 EndFunction
 
-Function ResetSurfaceLiftCog(bool onlyIfLowered = true)
+bool Function SendSurfaceCogToTop(ObjectReference cog, int tryNum, string by)
+{Candidate 2i Repair 3 (FL-01, FL-04): put a lowered surface cog back at its top using PlayAnimation("StateA_Idle"),
+ the event measured in probes 1-2 (2 Dec 2026). Takes the caller's EnsureSurfaceLiftCog result; sets state A only when
+ PlayAnimation returns true; never calls Reset() and never sends Play02. PlayAnimation returning true means the event
+ was accepted, not that the cog moved.}
     string pairId = ActiveLiftPairId
-    ObjectReference cog = GetPairSurfaceCog(pairId)
-    string curSt = GetPairCogState(pairId)
-    if onlyIfLowered && curSt == "A"
-        return
+    string beforeState = GetPairCogState(pairId)
+    if cog == None
+        Trace("lift_pair surface_cog top not_sent by=" + by + " state=" + beforeState + " reason=no_cog")
+        return false
     endif
-    if cog != None && cog.Is3DLoaded()
-        string rstEv = PairSurfaceResetEvent(pairId)
-        bool raised = cog.PlayAnimation(rstEv)
-        Trace("lift_pair surface_cog play state=" + curSt + " event=" + rstEv + " ok=" + raised)
-        if !raised
-            cog.Reset()
-            Trace("lift_pair surface_cog reset state=A why=reset_refused")
-        endif
+    if !cog.Is3DLoaded()
+        Trace("lift_pair surface_cog top not_sent by=" + by + " state=" + beforeState + " reason=not_loaded")
+        return false
+    endif
+    bool ok = cog.PlayAnimation("StateA_Idle")
+    if ok
         SetPairCogState(pairId, "A")
-        Trace("lift_pair surface_cog state=A player_z=" + Game.GetPlayer().GetPositionZ())
-    else
-        SetPairCogState(pairId, "A")
+    endif
+    Trace("lift_pair surface_cog top try=" + tryNum + " by=" + by + " state=" + beforeState + " event=StateA_Idle ok=" + ok)
+    return ok
+EndFunction
+
+Function ResetSurfaceLiftCog(bool onlyIfLowered = true)
+{Candidate 2i Repair 3: sends nothing on either rise-switch setting and leaves the cog state untouched.
+ Failure paths run in view after fade-in and a raw set-position; a cog left in state B is put back by the next
+ state-B arrival (PollSurfaceCogWait3D) or the next refused ride down (StartPairedLiftRide). onlyIfLowered stays
+ in the signature unused so no caller changes.}
+    string curSt = GetPairCogState(ActiveLiftPairId)
+    if curSt != "A"
+        Trace("lift_pair surface_cog top not_sent by=failure state=" + curSt + " reason=failure_path")
     endif
 EndFunction
 
@@ -4738,32 +4926,30 @@ bool Function SurfaceCogRiseShown()
 {Candidate 2i Repair 2 (owner decision, 1 Dec 2026): the one switch for the visible cog rise (D-LIFT-06, D-LIFT-17).
  false in this build: a declared stand-in, because the rise dropped the rider in 2 of 4 rides (s4-run40/41) and the
  cause is not found. A script constant, not a property or a variable: it needs no plugin rebuild, keeps the 199
- properties, and is never written into a save. true restores the rise exactly as at da8ac118 (recompile the script).}
+ properties, and is never written into a save. true restores the visible rise path in PlaySurfaceCogRise (with
+ Repair 2's dead-player guards and Repair 3's refused-ride-down, failure-path and settle changes; recompile the script).}
     return false
 EndFunction
 
 Function SkipSurfaceCogRiseSwitchedOff(Actor player)
-{Candidate 2i Repair 2: the rise is switched off. The player stays standing on the pad (FinishSurface put them there),
- the cog plays nothing and nothing waits for it. Fallout 4 keeps its rider standing on solid collision and moves the
- rider by no script (vaultExitCommonWealthSCRIPT.psc:12, 78-80); here the solid floor is the cog's own top pose (state A).
- A cog left lowered by a ride down (state B) is put back to A with Reset(), as the refused rise does, without playing
- the reset clip (which would raise it under the player). liftPairUpArriveEventPending is left set on purpose: when this
+{Candidate 2i Repair 3: the rise is switched off. When state B arrived loaded, PollSurfaceCogWait3D already
+ sent StateA_Idle behind black and waited 0.5 s (with no extra SetPosition, so a player standing on the hatch
+ ends on the cog's rim, fact 5). Fallout 4 keeps its rider standing on solid collision and moves the rider by no
+ script (vaultExitCommonWealthSCRIPT.psc:12, 78-80). liftPairUpArriveEventPending is left set on purpose: when this
  runs inside FinishSurface, its own arrival line then does not repeat ours; the next ride sets the flag afresh.}
     string pairId = ActiveLiftPairId
     surfaceCogRising = false
     surfaceCogCarryArmed = false
     Trace("surface_cog rise skipped reason=stand_in_off")
-    ObjectReference cog = EnsureSurfaceLiftCog(player)
-    if GetPairCogState(pairId) != "A" && cog != None && cog.Is3DLoaded()
-        cog.Reset()
-        SetPairCogState(pairId, "A")
-        Trace("lift_pair surface_cog reset state=A why=stand_in_off")
-    endif
+    EnsureSurfaceLiftCog(player)
     if player == None || player.IsDead()
         return                                               ; Repair 2: a dead player is never moved, no arrival is declared
     endif
     PutPlayerOnArrivalPad(player, "stand_in_off")
     arrivedAt = Utility.GetCurrentRealTime()
+    surfaceCogSettle5Logged = false
+    surfaceCogSettle15Logged = false
+    surfaceCogSettle30Logged = false
     if liftPairUpArriveEventPending
         Trace("lift_pair ride arrived dir=up z=" + player.GetPositionZ() + " cell=" + player.GetParentCell() + " world=" + player.GetWorldSpace())
         EmitLiftPairArrived(pairId, "up", player.GetPositionZ())
@@ -4854,6 +5040,9 @@ Function PlaySurfaceCogRise(Actor player)
         player.SetAngle(0.0, 0.0, ArrivalHeading)
     endif
     arrivedAt = Utility.GetCurrentRealTime()
+    surfaceCogSettle5Logged = false
+    surfaceCogSettle15Logged = false
+    surfaceCogSettle30Logged = false
     Trace("surface_cog rise skipped reason=refused")
     if liftPairUpArriveEventPending && player != None
         liftPairUpArriveEventPending = false
@@ -4875,6 +5064,9 @@ Function FinishSurfaceCogRise(Actor player)
     surfaceCogCarryArmed = false
     SetPairCogState(pairId, "A")
     arrivedAt = Utility.GetCurrentRealTime()
+    surfaceCogSettle5Logged = false
+    surfaceCogSettle15Logged = false
+    surfaceCogSettle30Logged = false
     PutPlayerOnArrivalPad(player, "rise_end")                ; fix 2: the arrival is declared with the player on the pad
     float pz = ArrivalZ
     if player != None
@@ -5015,6 +5207,12 @@ Function FailPairedLift(string reason)
     surfaceCogDone = false
     surfaceCogCarryLogged = false
     surfaceCogWaiting3D = false
+    surfaceCogPollBusy = false
+    surfaceCogTopTries = 0
+    surfaceCogTopFirstAt = 0.0
+    surfaceCogTopLastAt = 0.0
+    surfaceCogTopAccepted = false
+    surfaceCogTopAcceptedAt = 0.0
     liftPairUpArriveEventPending = false
     landingAwaitingFadeIn = false
     ascentGapStartedAt = 0.0
@@ -5161,18 +5359,18 @@ bool Function StartPairedLiftRide(Actor player, bool descending)
         Trace("lift_pair interior play state=" + interiorLiftState + " event=" + playEv + " ok=" + accepted)
     endif
     if !accepted && lift.Is3DLoaded()
+        float retryTopAt = 0.0
         if !descending
             ResetVaultExitLift("retry_play")
-        else
-            lift.Reset()
-            SetPairCogState(pairId, "A")
-            Trace("lift_pair surface_cog reset state=A why=ride_refused")
-        endif
-        Utility.Wait(0.25)
-        if descending
-            player.SetPosition(ArrivalX + MergeOffsetX, ArrivalY + MergeOffsetY, ArrivalZ)
-        else
+            Utility.Wait(0.25)
             player.SetPosition(PlatformX, PlatformY, PlatformZ + 0.2)
+        else
+            SetPairCogState(pairId, "B")
+            SendSurfaceCogToTop(lift, 1, "ride_refused")
+            retryTopAt = Utility.GetCurrentRealTime()
+            ; Declared fixed wait (FL-05): no gap under 0.84 s measured, cog top in place by 0.6 s (facts 4, 7).
+            Utility.Wait(1.0)
+            player.SetPosition(ArrivalX + MergeOffsetX, ArrivalY + MergeOffsetY, ArrivalZ)
         endif
         liftPairStartX = player.GetPositionX()
         liftPairStartY = player.GetPositionY()
@@ -5180,7 +5378,11 @@ bool Function StartPairedLiftRide(Actor player, bool descending)
         liftPairStartedAt = Utility.GetCurrentRealTime()
         accepted = lift.PlayAnimation(playEv)
         if descending
-            Trace("lift_pair surface_cog play state=A event=" + playEv + " ok=" + accepted)
+            float retryGap = liftPairStartedAt - retryTopAt
+            Trace("lift_pair surface_cog play state=" + GetPairCogState(pairId) + " event=" + playEv + " ok=" + accepted + " gap=" + retryGap)
+            if !accepted
+                SetPairCogState(pairId, "B")
+            endif
         else
             Trace("lift_pair interior play state=A event=" + playEv + " ok=" + accepted)
         endif
@@ -5439,6 +5641,15 @@ Function RecoverPairedLiftOnLoad(Actor player)
     surfaceCogDone = false
     surfaceCogCarryLogged = false
     surfaceCogWaiting3D = false
+    surfaceCogPollBusy = false
+    surfaceCogTopTries = 0
+    surfaceCogTopFirstAt = 0.0
+    surfaceCogTopLastAt = 0.0
+    surfaceCogTopAccepted = false
+    surfaceCogTopAcceptedAt = 0.0
+    surfaceCogSettle5Logged = true
+    surfaceCogSettle15Logged = true
+    surfaceCogSettle30Logged = true
     liftPairUpArriveEventPending = false
     landingAwaitingFadeIn = false
     landingFadeGuardRan = false
