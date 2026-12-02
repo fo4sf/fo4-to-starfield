@@ -2299,6 +2299,9 @@ Function CheckLanding(Actor player)
     if !player.Is3DLoaded()
         return
     endif
+    if player.IsDead()
+        return                                               ; Repair 2: a dead player is never moved and never lands (s4-run41)
+    endif
     landingChecks += 1
     float z = player.GetPositionZ()
     if !fallbackPending && z < ArrivalZ - FallDrop
@@ -4731,7 +4734,47 @@ Function ResetSurfaceLiftCog(bool onlyIfLowered = true)
     endif
 EndFunction
 
+bool Function SurfaceCogRiseShown()
+{Candidate 2i Repair 2 (owner decision, 1 Dec 2026): the one switch for the visible cog rise (D-LIFT-06, D-LIFT-17).
+ false in this build: a declared stand-in, because the rise dropped the rider in 2 of 4 rides (s4-run40/41) and the
+ cause is not found. A script constant, not a property or a variable: it needs no plugin rebuild, keeps the 199
+ properties, and is never written into a save. true restores the rise exactly as at da8ac118 (recompile the script).}
+    return false
+EndFunction
+
+Function SkipSurfaceCogRiseSwitchedOff(Actor player)
+{Candidate 2i Repair 2: the rise is switched off. The player stays standing on the pad (FinishSurface put them there),
+ the cog plays nothing and nothing waits for it. Fallout 4 keeps its rider standing on solid collision and moves the
+ rider by no script (vaultExitCommonWealthSCRIPT.psc:12, 78-80); here the solid floor is the cog's own top pose (state A).
+ A cog left lowered by a ride down (state B) is put back to A with Reset(), as the refused rise does, without playing
+ the reset clip (which would raise it under the player). liftPairUpArriveEventPending is left set on purpose: when this
+ runs inside FinishSurface, its own arrival line then does not repeat ours; the next ride sets the flag afresh.}
+    string pairId = ActiveLiftPairId
+    surfaceCogRising = false
+    surfaceCogCarryArmed = false
+    Trace("surface_cog rise skipped reason=stand_in_off")
+    ObjectReference cog = EnsureSurfaceLiftCog(player)
+    if GetPairCogState(pairId) != "A" && cog != None && cog.Is3DLoaded()
+        cog.Reset()
+        SetPairCogState(pairId, "A")
+        Trace("lift_pair surface_cog reset state=A why=stand_in_off")
+    endif
+    if player == None || player.IsDead()
+        return                                               ; Repair 2: a dead player is never moved, no arrival is declared
+    endif
+    PutPlayerOnArrivalPad(player, "stand_in_off")
+    arrivedAt = Utility.GetCurrentRealTime()
+    if liftPairUpArriveEventPending
+        Trace("lift_pair ride arrived dir=up z=" + player.GetPositionZ() + " cell=" + player.GetParentCell() + " world=" + player.GetWorldSpace())
+        EmitLiftPairArrived(pairId, "up", player.GetPositionZ())
+    endif
+EndFunction
+
 Function PlaySurfaceCogRise(Actor player)
+    if !SurfaceCogRiseShown()
+        SkipSurfaceCogRiseSwitchedOff(player)                ; Repair 2: the visible rise is a stand-in, switched off
+        return
+    endif
     string pairId = ActiveLiftPairId
     surfaceCogCarryArmed = false
     ObjectReference cog = EnsureSurfaceLiftCog(player)
@@ -4876,8 +4919,8 @@ EndFunction
 Function PutPlayerOnArrivalPad(Actor player, string why)
 {Candidate 2i fix 2: the ride up ends, or its rise is skipped, with the player standing on the arrival pad. A player
  off the pad (outside its radius, or 3 m or more above or below ArrivalZ) is put there through the shared placement
- (FO4SF_Placement, as FinishSurface does); a player already on it is not moved.}
-    if player == None
+ (FO4SF_Placement, as FinishSurface does); a player already on it is not moved. Repair 2: nor is a dead one (s4-run41).}
+    if player == None || player.IsDead()
         return
     endif
     if Near(player, ArrivalX + MergeOffsetX, ArrivalY + MergeOffsetY, ArrivalZ, PairSurfaceCogPadRadius(ActiveLiftPairId))

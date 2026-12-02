@@ -59,7 +59,8 @@ def translated_functions(text, names=FUNCTIONS, variables=VARIABLES):
     if "ExitTargetRef" not in names and re.search(r"(?m)^ObjectReference Function ExitTargetRef\(\)", clean_text):
         names = names + ("ExitTargetRef",)
     # Candidate 2i fix 2: the cog rise's carry check and pad placement go with any list that runs the rise or its end.
-    for helper in ("SurfaceCogRiseDroppedPlayer", "PutPlayerOnArrivalPad"):
+    # Candidate 2i Repair 2: so do the rise switch and the stand-in skip (absent at da8ac118 and earlier: left out).
+    for helper in ("SurfaceCogRiseDroppedPlayer", "PutPlayerOnArrivalPad", "SurfaceCogRiseShown", "SkipSurfaceCogRiseSwitchedOff"):
         if helper not in names and re.search(r"(?m)^(?:bool )?Function " + helper + r"\(", clean_text):
             names = names + (helper,)
     if "PutPlayerOnArrivalPad" in names and "Near" not in names:
@@ -307,6 +308,7 @@ class Reference:
     def GetPositionZ(self): return self.pos[2]
     def Is3DLoaded(self): return self.loaded
     def IsInInterior(self): return self.interior
+    def IsDead(self): return getattr(self, "dead", False)          # candidate 2i Repair 2: the dead-player guards
     def SetAngle(self, *args): pass
     def IsEquipped(self, item): return item in self.equipped
 
@@ -1455,7 +1457,9 @@ class G7AndG12eLiftOrderAndFadeTests(unittest.TestCase):
         )
         return compile(translated_functions(wrapped, funcs, vars_csv), PSC, "exec")
 
-    def _build_env(self):
+    def _build_env(self, rise_shown=True):
+        # Candidate 2i Repair 2: the rise tests run with the rise switched on (rise_shown=True, the path kept exactly as at
+        # da8ac118); rise_shown=None keeps the source's own switch (off in 2i Repair 2).
         code = self._compile_harness()
         vault_world = object()
         surface_world = object()
@@ -1656,6 +1660,8 @@ class G7AndG12eLiftOrderAndFadeTests(unittest.TestCase):
             LiftResetEvent="Play02",
         )
         exec(code, ns)
+        if rise_shown is not None:
+            ns["SurfaceCogRiseShown"] = lambda: rise_shown
         return SimpleNamespace(
             ns=ns,
             player=player,

@@ -820,5 +820,168 @@ class CogRiseTests(unittest.TestCase):
         self.assertTrue(ns["surfaceCogRising"])
 
 
+class RiseSwitchedOffTests(unittest.TestCase):
+    """Candidate 2i Repair 2 (owner decision, 1 Dec 2026): the visible cog rise is switched off, a declared stand-in.
+
+    Measured (FL-01): on da8ac118 the rise carried the rider in 2 of 4 rides; `s4-run41` died in the shaft
+    (`rise carry t=2.0 z=80.915001`, `rise skipped reason=not_carried z=75.569901`, `death_reload` 0.14 s later) and the
+    put-back, the arrival line and the fall fallback still ran for the dead player. Rides without a rise (`s4-run30`:
+    `rise skipped reason=not_loaded`, `landed z=128.036240 confirmed=True fallback=false`, `stage 200`) kept the player on
+    the pad. Fallout 4 keeps its rider on solid collision and moves the rider by no script
+    (vaultExitCommonWealthSCRIPT.psc:12, 56, 78-80). Offline only: whether the player stands on the pad in game is a
+    game-run question.
+    """
+
+    _compile_harness = exit_arrival.G7AndG12eLiftOrderAndFadeTests._compile_harness
+    _build_env = exit_arrival.G7AndG12eLiftOrderAndFadeTests._build_env
+
+    def ride_to_the_surface(self, env, settle=0.3):
+        ns, player = env.ns, env.player
+        self.assertTrue(ns["StartPairedLiftRide"](player, False))
+        env.now[0] += 9.8
+        player.pos = (-77.742, -3.958, -1.751 + 21.6)
+        ns["AnimEvent"](env.interior_lift, "Done")
+        ns["CheckPairedLiftRide"](player)
+        env.now[0] += settle
+        ns["FinishSurface"](player)
+
+    def assert_stood_on_the_pad_without_a_rise(self, env, cog_plays_before=0):
+        ns, player = env.ns, env.player
+        self.assertEqual(env.surface_cog.plays[cog_plays_before:], [], "the cog must play nothing on arrival")
+        self.assertFalse(ns["surfaceCogRising"])
+        self.assertFalse(ns["surfaceCogRisePending"])
+        self.assertFalse(ns["surfaceCogWaiting3D"])
+        self.assertIn("surface_cog rise skipped reason=stand_in_off", env.traces)
+        for got, want in zip(player.pos, PAD):
+            self.assertAlmostEqual(got, want, places=3, msg=player.pos)
+        arrived = [t for t in env.traces if t.startswith("lift_pair ride arrived dir=up z=")]
+        self.assertEqual(len(arrived), 1, env.traces)
+        self.assertTrue(arrived[0].startswith("lift_pair ride arrived dir=up z=33.25"), arrived)
+        self.assertEqual(env.custom_events[-1][0], "LiftPairArrived")
+        self.assertEqual(env.custom_events[-1][1][1], "up")
+        self.assertEqual(ns["GetPairCogState"]("fo4.vault111_exit"), "A")
+
+    def test_rise_off_by_default_the_player_stays_on_the_pad_and_lands(self):
+        # FL-13: fails on da8ac118 (there the arrival plays StateB_Play and sets the rider ArrivalZ - rise + 0.3).
+        env = self._build_env(rise_shown=None)              # the source's own switch
+        ns, player = env.ns, env.player
+        self.ride_to_the_surface(env)
+        self.assertEqual(env.cur_stage[0], 40)
+        self.assertIn("lift_pair surface_cog wait_3d n=1 loaded=True", env.traces)
+        self.assert_stood_on_the_pad_without_a_rise(env)
+        env.now[0] += 0.3
+        ns["CheckLanding"](player)
+        landed = [t for t in env.traces if t.startswith("landed z=")]
+        self.assertEqual(len(landed), 1, env.traces)
+        self.assertIn("confirmed=True fallback=False", landed[0])
+        self.assertFalse(any(t.startswith("fell z=") for t in env.traces), env.traces)
+        self.assertEqual(env.cur_stage[0], 200)
+        self.assertIs(ns["SurfaceCogRiseShown"](), False)
+
+    def test_rise_off_the_ride_down_is_accepted_and_the_next_ride_up_ends_on_the_pad(self):
+        env = self._build_env(rise_shown=None)
+        ns, player = env.ns, env.player
+        self.ride_to_the_surface(env)
+        env.now[0] += 0.3
+        ns["CheckLanding"](player)
+        self.assertEqual(env.cur_stage[0], 200)
+        # the ride down (s4-run41 FO4SF_NewGame.0.log:118-121: state=A, Play01 ok=true, ride start dir=Down accepted=true)
+        self.assertTrue(ns["StartPairedLiftRide"](player, True))
+        self.assertEqual(env.surface_cog.plays, ["Play01"])
+        self.assertIn("lift_pair surface_cog state=A player_z=33.253544", env.traces)
+        self.assertEqual(ns["GetPairCogState"]("fo4.vault111_exit"), "B")
+        env.now[0] += 18.6
+        player.pos = (PAD[0], PAD[1], 25.0)
+        ns["AnimEvent"](env.surface_cog, "Done")
+        ns["CheckPairedLiftRide"](player)
+        ns["CheckPairedLiftRide"](player)
+        env.now[0] += 23.8
+        player.pos = (-77.742, -3.958, -1.751 + 0.2)
+        ns["AnimEvent"](env.interior_lift, "Done")
+        ns["CheckPairedLiftRide"](player)
+        self.assertTrue(any(t.startswith("lift_pair ride arrived dir=down z=") for t in env.traces), env.traces)
+        # the next ride up: the cog left lowered (B) is reset to its top pose without a clip, the player stays on the pad
+        env.traces.clear()
+        env.custom_events.clear()
+        resets_before = env.surface_cog.resets
+        self.ride_to_the_surface(env, settle=0.2)
+        self.assertGreater(env.surface_cog.resets, resets_before)
+        self.assertIn("lift_pair surface_cog reset state=A why=stand_in_off", env.traces)
+        self.assert_stood_on_the_pad_without_a_rise(env, cog_plays_before=1)
+        env.now[0] += 0.3
+        ns["CheckPairedLiftRide"](player)
+        self.assertFalse(any(t.startswith("fell z=") for t in env.traces), env.traces)
+        # and the ride down after it is accepted again from state A
+        self.assertTrue(ns["StartPairedLiftRide"](player, True))
+        self.assertEqual(env.surface_cog.plays, ["Play01", "Play01"])
+
+    def test_a_dead_player_is_never_moved_and_never_lands(self):
+        # s4-run41: "Cannot move the player because they are dead" after the put-back and the fall fallback, then
+        # `ride arrived` and `fell z=`. Fails on da8ac118 (the rise's put-back moves the dead player).
+        env = self._build_env(rise_shown=None)
+        ns, player = env.ns, env.player
+        self.ride_to_the_surface(env)
+        player.dead = True
+        player.pos = (PAD[0], PAD[1], PAD[2] - 40.0)        # died down the shaft
+        moves = len(player.moves)
+        env.traces.clear()
+        env.now[0] += 0.3
+        ns["CheckLanding"](player)
+        env.now[0] += 0.3
+        ns["CheckLanding"](player)
+        ns["PutPlayerOnArrivalPad"](player, "test")
+        self.assertEqual(len(player.moves), moves, player.moves)
+        self.assertFalse(any(t.startswith(("fell z=", "landed z=", "lift_pair ride arrived", "surface_cog pad placed"))
+                             for t in env.traces), env.traces)
+        self.assertEqual(env.cur_stage[0], 40)
+
+    def test_a_player_dead_when_the_skip_runs_gets_no_move_and_no_arrival(self):
+        env = self._build_env(rise_shown=None)
+        ns, player = env.ns, env.player
+        self.assertTrue(ns["StartPairedLiftRide"](player, False))
+        env.now[0] += 9.8
+        player.pos = (-77.742, -3.958, -1.751 + 21.6)
+        ns["AnimEvent"](env.interior_lift, "Done")
+        ns["CheckPairedLiftRide"](player)
+        env.surface_cog.loaded = False                      # wait_3d keeps waiting: the skip runs on a later tick
+        env.now[0] += 0.3
+        ns["FinishSurface"](player)
+        self.assertTrue(ns["surfaceCogWaiting3D"])
+        env.surface_cog.loaded = True
+        player.dead = True
+        player.pos = (PAD[0], PAD[1], PAD[2] - 40.0)
+        moves = len(player.moves)
+        env.now[0] += 0.15
+        ns["CheckLanding"](player)
+        self.assertIn("surface_cog rise skipped reason=stand_in_off", env.traces)
+        self.assertEqual(len(player.moves), moves, player.moves)
+        self.assertFalse(any(t.startswith("lift_pair ride arrived") for t in env.traces), env.traces)
+        self.assertEqual(env.surface_cog.plays, [])
+
+    def test_switch_on_keeps_the_rise_as_at_da8ac118(self):
+        # Passes on da8ac118 (no switch there) and on Repair 2 with the switch on: the rise path is unchanged.
+        env = self._build_env(rise_shown=True)
+        ns, player = env.ns, env.player
+        self.ride_to_the_surface(env)
+        self.assertEqual(env.surface_cog.plays, ["StateB_Play"])
+        self.assertTrue(ns["surfaceCogRising"])
+        self.assertAlmostEqual(player.pos[2], CARRY_Z, places=3)
+        self.assertTrue(ns["surfaceCogCarryArmed"])
+        self.assertFalse(any("stand_in_off" in t for t in env.traces), env.traces)
+        self.assertFalse(any(t.startswith("lift_pair ride arrived dir=up") for t in env.traces), env.traces)
+        env.now[0] += 11.7
+        player.pos = PAD                                    # carried to the top
+        ns["AnimEvent"](env.surface_cog, "Done")
+        ns["CheckLanding"](player)
+        self.assertTrue(any(t.startswith("lift_pair surface_cog done elapsed=") for t in env.traces), env.traces)
+        arrived = [t for t in env.traces if t.startswith("lift_pair ride arrived dir=up z=")]
+        self.assertEqual(len(arrived), 1, env.traces)
+        env.now[0] += 0.3
+        ns["CheckLanding"](player)
+        self.assertTrue(any(t.startswith("landed z=33.253544 confirmed=True fallback=False") for t in env.traces),
+                        env.traces)
+        self.assertEqual(env.cur_stage[0], 200)
+
+
 if __name__ == "__main__":
     unittest.main()

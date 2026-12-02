@@ -3672,6 +3672,7 @@ class Phase2BeginningRealTests(unittest.TestCase):
                 GetPositionZ=lambda: player.pos[2],
                 SetPosition=lambda x, y, z: setattr(player, "pos", (x, y, z)),
                 SetAngle=lambda *a: None,
+                IsDead=lambda: False,                        # candidate 2i Repair 2: CheckLanding's dead-player guard
                 GetParentCell=lambda: player.cell,
                 GetWorldSpace=lambda: None if player.interior else world,
                 IsInInterior=lambda: player.interior,
