@@ -7,6 +7,8 @@ Scriptname FO4SF_PAProbeQuest extends Quest
    stage 10  Actor.SwitchToPowerArmor(the suit furniture reference)     (Fallout 4's power armor entry)
    stage 20  Actor.SetRace(FO4SF_PARace, a copy of HumanRace)           (the race swap)
    stage 30  Actor.SetRace(the race the player had at the start)        (and back)
+ At init an `avforms` line logs whether the six engine-made power armor condition values resolve by their Starfield.esm
+ ids (the pabptd variant's body part data carries them; a reading, not a variable).
  Each step logs a reading before the call, right after it and 4 s later (the settled one). A `sit` line is logged when
  the player's furniture or sit state changes, so sitting on the vanilla control furniture shows in the log. One line per
  finding in the user log "FO4SFPAProbe" (My Games\Starfield\Logs\Script\User\FO4SFPAProbe.0.log):
@@ -19,7 +21,7 @@ Scriptname FO4SF_PAProbeQuest extends Quest
 
 ; ---------------------------------------------------------------- the layout (dotnet/PowerArmorProbe/Program.cs)
 
-int Version = 1
+int Version = 2            ; 2: the avforms reading at init (PT-1)
 string LogName = "FO4SFPAProbe"
 string ProbePlugin = "FO4SFPowerArmorProbe.esm"
 int CellId = 0x800          ; CELL FO4SF_PAProbeCell
@@ -48,6 +50,7 @@ Event OnInit()
     OrigRace = p.GetRace()
     Trace("init version=" + Version + " quest=" + GetFormID() + " installed=" + Game.IsPluginInstalled(ProbePlugin))
     Trace("start suitref=" + Id(Ref(SuitRefId)) + " controlref=" + Id(Ref(ControlRefId)) + " pa_race=" + Id(Game.GetFormFromFile(RaceId, ProbePlugin)) + " orig_race=" + Id(OrigRace))
+    AvForms()
     Reading("start", 0)
     StartTimer(POLL_S, TIMER_POLL)
 EndEvent
@@ -75,6 +78,15 @@ ObjectReference Function Ref(int id)
 EndFunction
 
 ; ---------------------------------------------------------------- readings
+
+Function AvForms()
+    {A reading, not a variable (port-test-20261203 check.md A7): the six power armor condition actor values that the
+     pabptd variant's body part data carries as raw Starfield.esm ids are made by the engine (Starfield.exe, id = index +
+     0x2BC; no AVIF record in Starfield.esm). Logs whether Game.GetFormFromFile finds each by that id. A "none" here with a
+     stage-10 fault at Starfield.exe+0x12cf1c0 points at the engine's form lookup, not at the body part data.}
+    string sf = "Starfield.esm"
+    Trace("avforms av_head=" + Id(Game.GetFormFromFile(0x2EF, sf)) + " av_torso=" + Id(Game.GetFormFromFile(0x2F0, sf)) + " av_larm=" + Id(Game.GetFormFromFile(0x2F1, sf)) + " av_rarm=" + Id(Game.GetFormFromFile(0x35D, sf)) + " av_lleg=" + Id(Game.GetFormFromFile(0x35E, sf)) + " av_rleg=" + Id(Game.GetFormFromFile(0x388, sf)))
+EndFunction
 
 int Function WornCount(Actor p)
     {The number of armor slots with an item worn, -1 when Actor.GetWornItem is not declared or does not compile.}

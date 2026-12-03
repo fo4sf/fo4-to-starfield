@@ -66,6 +66,20 @@ class ScriptTests(unittest.TestCase):
         self.assertIn("p.SwitchToPowerArmor(suit)", PSC)
         self.assertEqual(PSC.count("p.SetRace("), 2)
 
+    def test_the_init_reads_the_six_power_armor_values_by_their_starfield_ids(self):
+        """check.md A7: one reading at init, the same six raw ids the pabptd variant writes, under the reader's keys."""
+        from fo4sf.powerarmor import probe_log
+        init = PSC[PSC.index("Event OnInit()"):PSC.index("EndEvent")]
+        self.assertIn("AvForms()", init)
+        body = PSC[PSC.index("Function AvForms()"):]
+        body = body[:body.index("EndFunction")]
+        self.assertIn('string sf = "Starfield.esm"', body)
+        for key, av in probe_log.AV_KEYS:
+            self.assertIn(f'{key}=" + Id(Game.GetFormFromFile(0x{av:X}, sf))', body)
+        self.assertIn('Trace("avforms av_head=', body)
+        tool = {int(v, 16) for v in re.findall(r"\(0x([0-9A-F]{3}), \"PowerArmor\w+Condition\"", TOOL_SRC)}
+        self.assertEqual(tool, {av for _, av in probe_log.AV_KEYS})
+
     def test_the_committed_script_compiles_alone_every_optional_line_is_a_comment(self):
         self.assertEqual(mpa.enable(PSC, []), PSC)
         names = mpa.optional_names(PSC)
@@ -265,6 +279,42 @@ class StageTests(unittest.TestCase):
         self.assertEqual(self.run_tool("check", out / PLUGIN, self.master, "--variant", "race,furniture,keyword").returncode, 1)
         self.assertEqual(self.run_tool("build", self.master, self.root / "v_armor_none", "--variant", v, "--armor", "NoSuchArmor").returncode, 1)
 
+    def test_pabptd_gives_the_race_humans_body_part_data_with_fallout_4s_six_power_armor_values(self):
+        """PT-1: the copy differs from HumanBodyPartData only in the head, torso, arm, leg and foot parts' actor values, which are
+        the raw Starfield.esm ids 2EF 2F0 2F1 35D 35E 388 (engine-made: never ours); FO4SF_PARace points at it."""
+        out = self.root / "v_bptd"
+        v = "race,furniture,keyword,armor,pabptd"
+        opts = ["--variant", v, "--armor", "SynthPlainArmor"]
+        proc = self.run_tool("build", self.master, out, *opts)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("BPTD FO4SF_PABodyPartData 000809:FO4SFPowerArmorProbe.esm = copy of HumanBodyPartData 003481:Starfield.esm (13 parts)", proc.stdout)
+        check = self.run_tool("check", out / PLUGIN, self.master, *opts)
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+        self.assertIn("body part data 000809:FO4SFPowerArmorProbe.esm", check.stdout)
+        for part, av in (("C_Head", "0002EF"), ("C_Spine", "0002F0"), ("L_Biceps", "0002F1"), ("R_Biceps", "00035D"),
+                         ("L_Thigh", "00035E"), ("L_Foot", "00035E"), ("R_Thigh", "000388"), ("R_Foot", "000388")):
+            self.assertRegex(check.stdout, rf"part \d+ {part} type \w+ \(\d+\) actor value {av}:Starfield.esm \(vanilla 00038[A-F]:Starfield.esm\)")
+        for part, av in (("C_BackPack", "000373:Starfield.esm"), ("COM", "none"), ("Root", "none")):
+            self.assertRegex(check.stdout, rf"part \d+ {part} type \w+ \(\d+\) actor value {av} \(vanilla {av}\)")
+        self.assertIn("records: Keyword 1, Race 1, Armor 1, Furniture 1, Cell 1, PlacedObject 16, Quest 1, BodyPartData 1, DefaultObject 4", check.stdout)
+        data = (out / PLUGIN).read_bytes()
+        self.assertIn(b"GNAM\x04\x00" + struct.pack("<I", 0x01000809), data)          # the race's body part data is ours
+        for av in (0x2EF, 0x2F0, 0x2F1, 0x35D, 0x35E, 0x388):
+            self.assertIn(struct.pack("<I", av), data)                                 # the raw id, master index 0 (Starfield.esm)
+        # the check knows the variant both ways
+        self.assertEqual(self.run_tool("check", out / PLUGIN, self.master, "--variant", "race,furniture,keyword,armor",
+                                       "--armor", "SynthPlainArmor").returncode, 1)
+        plain = self.root / "v_bptd_plain"
+        self.assertEqual(self.run_tool("build", self.master, plain).returncode, 0)
+        wrong = self.run_tool("check", plain / PLUGIN, self.master, "--variant", "pabptd")
+        self.assertEqual(wrong.returncode, 1)
+        self.assertIn("0 body part data record(s) of ours, 1 expected", wrong.stdout)
+        alone = self.root / "v_bptd_alone"                                             # pabptd overrides no default object
+        self.assertEqual(self.run_tool("build", self.master, alone, "--variant", "pabptd").returncode, 0)
+        only = self.run_tool("check", alone / PLUGIN, self.master, "--variant", "pabptd")
+        self.assertEqual(only.returncode, 0, only.stdout)
+        self.assertNotIn("DefaultObject", only.stdout)
+
     def test_kw_first_puts_the_power_armor_keyword_first_in_the_list_and_the_check_knows(self):
         out = self.root / "kwfirst"
         proc = self.run_tool("build", self.master, out, "--kw-first")
@@ -363,6 +413,15 @@ class StageTests(unittest.TestCase):
         self.assertIn("ARMO FO4SF_PAFrameArmor", (full / "offline_check.txt").read_text())
         self.assertIn("frame armor: a copy of SynthPlainArmor", (full / "README.txt").read_text())
         self.assertEqual(mpa.verify_stage(str(full), plan, str(self.master.parent)), [])
+        pt1 = self.root / "stage_pt1"
+        self.assertEqual(mpa.main(["stage", "--out", str(pt1), "--variant", "race,furniture,keyword,armor,pabptd", "--armor", "SynthPlainArmor"] + args), 0)
+        plan = json.loads((pt1 / "plan.json").read_text())
+        self.assertEqual(plan["variant"], ["race", "furniture", "keyword", "armor", "pabptd"])
+        self.assertIn("BPTD power armor values: PowerArmorHeadCondition 0002EF:Starfield.esm on [C_Head]", (pt1 / "offline_check.txt").read_text())
+        readme = (pt1 / "README.txt").read_text()
+        self.assertIn("Variant (default objects overridden): race, furniture, keyword, armor (frame armor", readme)
+        self.assertIn("Body part data (pabptd): BPTD FO4SF_PABodyPartData", readme)
+        self.assertEqual(mpa.verify_stage(str(pt1), plan, str(self.master.parent)), [])
         for bad in ("bogus", "race,race"):
             with self.assertRaises(SystemExit) as e:
                 mpa.main(["stage", "--out", str(self.root / "stage_bad"), "--variant", bad] + args)

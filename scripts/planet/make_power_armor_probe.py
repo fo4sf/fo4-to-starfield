@@ -6,12 +6,15 @@ usage:
       sources (Scripts/Source of ContentResources.zip; inheritance followed). Exit 1 when a required one is missing.
   python make_power_armor_probe.py stage --out <dir> [--starfield <Starfield.esm>] [--compiler <exe>]
                                          [--content-resources <zip>] [--control <furniture editor id>]
-                                         [--variant race,furniture,keyword,armor] [--armor <armor editor id>] [--kw-first]
+                                         [--variant race,furniture,keyword,armor,pabptd] [--armor <armor editor id>] [--kw-first]
       1. dotnet/PowerArmorProbe build + check against the Starfield.esm given (offline_check.txt). --variant overrides
          Starfield's empty power armor default objects in the plugin, each on its own (race: PowerArmorRace_DO ->
          FO4SF_PARace; furniture: PowerArmorDefaultFrameFurniture_DO -> the suit, which also gets isPowerArmorFrame; keyword:
          PowerArmorArmorKeyword_DO -> a keyword of ours; armor: PowerArmorDefaultFrameArmor_DO -> a copy of a plain vanilla
          armor (--armor, required with it) that carries isPowerArmorFrame); the PC run of 11 Nov (stage 10 did nothing) suggested it;
+         pabptd is no default object: FO4SF_PARace gets a body part data of ours, a copy of HumanBodyPartData whose head, torso,
+         arm and leg parts carry Fallout 4's six power armor condition values (Starfield.esm 2EF 2F0 2F1 35D 35E 388, engine-made;
+         PT-1: the owner tests' port-test-20261203/pa-port-map.md section 4);
       2. the Papyrus compile: each optional reading (";OPT <Base.Name> " lines of the .psc) whose name the base sources
          declare is compiled on its own, the ones that compile are kept, every other one is reported in plan.json
          ("optional") and logs "na"; then the script itself;
@@ -46,7 +49,8 @@ PLUGIN = "FO4SFPowerArmorProbe.esm"
 SCRIPT = "FO4SF_PAProbeQuest"
 PSC = os.path.join(HERE, SCRIPT + ".psc")
 DEFAULT_CONTROL = "NPCChairTech03_Free_270"
-VARIANTS = ("race", "furniture", "keyword", "armor")
+VARIANTS = ("race", "furniture", "keyword", "armor", "pabptd")
+NOT_DFOB = ("pabptd",)          # variants that override no default object
 STARFIELD = r"D:\SteamLibrary\steamapps\common\Starfield"
 PAPYRUS_LOG = os.path.join(os.path.expanduser("~"), "Documents", "My Games", "Starfield", "Logs", "Script", "Papyrus.0.log")
 LOG = os.path.join(os.path.expanduser("~"), "Documents", "My Games", "Starfield", "Logs", "Script", "User", "FO4SFPAProbe.0.log")
@@ -61,6 +65,9 @@ REQUIRED = {
     "ScriptObject": ["StartTimer"],
     "Form": ["GetFormID"],
 }
+BPTD_NOTE = ("\nBody part data (pabptd): BPTD FO4SF_PABodyPartData = a copy of HumanBodyPartData whose head, torso, arm and leg "
+             "parts carry Fallout 4's six power armor condition values (Starfield.esm 0002EF 0002F0 0002F1 00035D 00035E 000388, "
+             "engine-made); FO4SF_PARace points at it.")
 OPT = re.compile(r"^;OPT (?P<name>[\w]+\.[\w]+) ", re.M)
 
 
@@ -238,8 +245,8 @@ def stage(a):
 {PLUGIN} (sha256 {plan['outputs'][PLUGIN]}): CELL FO4SF_PAProbeCell (coc FO4SF_PAProbeCell), FURN FO4SF_PAProbeSuit (a copy of
 {a.control} with FurnitureTypePowerArmor added), the vanilla {a.control} beside it as the control, RACE FO4SF_PARace
 (a copy of HumanRace), QUST FO4SF_PAProbeQuest (start game enabled, stages 10 / 20 / 30). Master Starfield.esm only; adds
-records, overrides none. Checked against Starfield.esm {before}. Re-stage after a game update.
-Variant (default objects overridden): {', '.join(variant) or 'none'}{f' (frame armor: a copy of {a.armor})' if a.armor else ''}.
+records, overrides none but the default objects of the variant. Checked against Starfield.esm {before}. Re-stage after a game update.
+Variant (default objects overridden): {', '.join(v for v in variant if v not in NOT_DFOB) or 'none'}{f' (frame armor: a copy of {a.armor})' if a.armor else ''}.{BPTD_NOTE if 'pabptd' in variant else ''}
 Optional readings: {', '.join(f'{k}: {v}' for k, v in fate.items()) or 'none'}.
 Install (the owner's word, game closed; loose scripts are not read, the installer packs them into a ba2):
   python scripts\\planet\\power_armor_probe_install.py install --dir <this folder> --starfield <game dir>
@@ -279,7 +286,7 @@ def main(argv=None):
     s.add_argument("--compiler", default=os.path.join(STARFIELD, "Tools", "Papyrus Compiler", "PapyrusCompiler.exe"))
     s.add_argument("--content-resources", default=cr)
     s.add_argument("--control", default=DEFAULT_CONTROL)
-    s.add_argument("--variant", default="", help="comma list of default objects to override: race, furniture, keyword, armor")
+    s.add_argument("--variant", default="", help="comma list: race, furniture, keyword, armor (default objects to override), pabptd (the race's body part data)")
     s.add_argument("--armor", default="", help="the plain vanilla armor the armor variant copies (editor ID)")
     s.add_argument("--kw-first", action="store_true", help="FurnitureTypePowerArmor first in the suit's keyword list")
     g = sub.add_parser("log")
