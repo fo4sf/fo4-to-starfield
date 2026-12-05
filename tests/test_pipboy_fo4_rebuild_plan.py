@@ -193,13 +193,14 @@ class RebuildPlanTests(unittest.TestCase):
         self.assertIn("if (a_wave.tag != 1 || a_wave.bits != 16) {", wave)   # XWMA (0x0161) is converted on the PC first
         self.assertIn("a_bytes = std::min(size, room);", wave)
         self.assertIn("constexpr std::size_t   kMaxSoundBytes = 32u << 20;", self.main)
-        self.assertIn('g_codeObjSound = ReadNumber(ini, L"CodeObjSound", 0) != 0;', self.main)
+        # D-PIP-23 (owner, 5 Dec 2026; pipboy-fix-1 F5): CodeObjSound defaults to 1 in the plugin and the shipped INI
+        self.assertIn('g_codeObjSound = ReadNumber(ini, L"CodeObjSound", 1) != 0;', self.main)
         self.assertIn('Refuse("ini", "code_obj_sound=1 (with CodeObj=1 and PlaySound in CodeObjNames only)");', self.main)
         self.assertIn('add_syslinks("winmm")', (ROOT / "sfse" / "FO4SFPipboyMenu" / "xmake.lua").read_text(encoding="utf-8"))
         self.assertRegex((ROOT / "sfse" / "FO4SFPipboyMenu" / "FO4SFPipboyMenu.ini").read_text(encoding="utf-8"),
-                         r"\nCodeObjSound=0\r?\n")
+                         r"\nCodeObjSound=1\r?\n")
         readme = (ROOT / "sfse" / "FO4SFPipboyMenu" / "README.md").read_text(encoding="utf-8")
-        for text in ("refuse step=ini code_obj_sound=1", "`CodeObjSound` (0)", "nothing of it enters Git"):
+        for text in ("refuse step=ini code_obj_sound=1", "`CodeObjSound` (1: D-PIP-23", "nothing of it enters Git"):
             self.assertIn(text, readme, text)
 
     def test_code_obj_init(self):
@@ -791,7 +792,7 @@ class RebuildPlanTests(unittest.TestCase):
         self.assertIn("step=populate page={} tab={} hp={:.0f}/{:.0f} ap={:.0f}/{:.0f} level={}", self.main)
         self.assertIn("step=code_obj_destruction movie={} called={}", self.main)
         self.assertIn("step=process_user_event name={} handled={} down={}", self.main)
-        self.assertIn('ReadNumber(ini, L"PopulateInCall", 0)', self.main)
+        self.assertIn('ReadNumber(ini, L"PopulateInCall", 1)', self.main)   # D-PIP-23 default (pipboy-fix-1 F5)
         self.assertIn('ReadNumber(ini, L"RequirePickup", 0)', self.main)
         self.assertTrue((ROOT / "scripts" / "ui" / "make_pipboy_stage_ini.py").is_file())
 

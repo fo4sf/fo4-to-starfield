@@ -103,7 +103,8 @@ class Round10C4R6PipboyTests(unittest.TestCase):
     def test_c4_2_opt_in_shell_vitals_fill_preserves_2f_default_path(self) -> None:
         # Safe default: ShellVitalsFill=0 restores exact 2f path byte-for-byte
         self.assertIn('g_shellVitalsFill = ReadNumber(ini, L"ShellVitalsFill", 0) != 0;', self.main_cpp)
-        self.assertIn('g_populateInCall = ReadNumber(ini, L"PopulateInCall", 0) != 0;', self.main_cpp)
+        # D-PIP-23 (owner, 5 Dec 2026; pipboy-fix-1 F5): PopulateInCall defaults to 1
+        self.assertIn('g_populateInCall = ReadNumber(ini, L"PopulateInCall", 1) != 0;', self.main_cpp)
 
         vitals_fn = self.main_cpp[
             self.main_cpp.index("void CollectShellVitalsMainThread(") : self.main_cpp.index("struct RawObjectInstance")
@@ -162,9 +163,9 @@ class Round10C4R6PipboyTests(unittest.TestCase):
         self.assertIn('ApplyBottomBarDateFix(a_menu, menuMc, "update");', upd)
 
     def test_c4_4_data_menu_opt_in_and_blocking_menu_closed_by_same_tab_press_no_open(self) -> None:
-        # Both C4-4 switches default to 0 (safe default preserved)
-        self.assertIn('g_suppressDataMenu = ReadNumber(ini, L"SuppressDataMenu", 0) != 0;', self.main_cpp)
-        self.assertIn('g_tabOpensPipboy = ReadNumber(ini, L"TabOpensPipboy", 0) != 0;', self.main_cpp)
+        # Both C4-4 switches default to 1 since D-PIP-23 (owner, 5 Dec 2026; pipboy-fix-1 F5)
+        self.assertIn('g_suppressDataMenu = ReadNumber(ini, L"SuppressDataMenu", 1) != 0;', self.main_cpp)
+        self.assertIn('g_tabOpensPipboy = ReadNumber(ini, L"TabOpensPipboy", 1) != 0;', self.main_cpp)
         self.assertIn(
             "step=shell_c4_config shell_backdrop={} shell_vitals_fill={} suppress_data_menu={} tab_opens_pipboy={}",
             self.main_cpp,
@@ -310,12 +311,14 @@ class Round10C4R6PipboyTests(unittest.TestCase):
         self.assertLess(upd_fn.rindex("g_pushedIndicesLock"), upd_fn.index("SetCenterMarker"))
 
     def test_shipped_and_staged_ini_defaults_enable_backdrop_and_vitals_keep_datamenu_off(self) -> None:
+        # the shipped INI follows D-PIP-23 (owner, 5 Dec 2026; pipboy-fix-1 F5): Tab opens the Pip-Boy, DataMenu held
+        # back; the stage INI generator's own defaults below are unchanged
         shipped = "\n" + SHIPPED_INI.read_text(encoding="utf-8")
         for req in (
             "ShellBackdrop=1",
             "ShellVitalsFill=1",
-            "SuppressDataMenu=0",
-            "TabOpensPipboy=0",
+            "SuppressDataMenu=1",
+            "TabOpensPipboy=1",
             "MapBlockStarMap=0",
             "Arm=1",
             "BootOnFirstOpen=0",

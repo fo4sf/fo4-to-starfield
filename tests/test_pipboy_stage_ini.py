@@ -631,7 +631,7 @@ class Task1CrossModuleContractsTests(unittest.TestCase):
         self.assertIn("step=movie_call_miss", main_cpp)
 
         # 1b: gated PopulateInCall + exact populate log format
-        self.assertIn('ReadNumber(ini, L"PopulateInCall", 0)', main_cpp)
+        self.assertIn('ReadNumber(ini, L"PopulateInCall", 1)', main_cpp)   # D-PIP-23 default (pipboy-fix-1 F5)
         self.assertIn(
             "step=populate page={} tab={} hp={:.0f}/{:.0f} ap={:.0f}/{:.0f} level={} special={},{},{},{},{},{},{} source={} paused={}",
             main_cpp,
@@ -754,7 +754,8 @@ class Task1CrossModuleContractsTests(unittest.TestCase):
         self.assertIn("kRefrRemoveItemSlot = 0x8B", main_cpp)
         self.assertIn("step=inv_fill when={} tab={} filter={:#x} n={} total_count={}", main_cpp)
         self.assertIn("step=quests_fill when={} tab={} n={} active={} completed={}", main_cpp)
-        self.assertIn("step=inv_equip node={} form={:08X} action={} ok={}", main_cpp)
+        # pipboy-fix-1 F1: the line also carries the returned byte and the worn state before and after the call
+        self.assertIn("step=inv_equip node={} form={:08X} action={} ret={} worn_before={} worn_after={} ok={}", main_cpp)
         self.assertIn("step=inv_drop node={} form={:08X} form_type={:#x} count={} handle={:#x}", main_cpp)
         self.assertIn("step=quest_select form={:08X} objectives={}", main_cpp)
         self.assertIn("step=quest_active form={:08X} active={}", main_cpp)

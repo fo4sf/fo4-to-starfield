@@ -4206,6 +4206,68 @@ namespace
 		return a_formatted;
 	}
 
+	// pipboy-fix-1 (D-RULE-04, five fixes): the decisions of fixes F1 to F4 that read nothing from the engine, kept
+	// between the two marker lines so tests/test_pipboy_fix1.py can compile this block alone on the host and run its cases.
+	// pipboy-fix-1 pure block: begin
+	// F1: the INV unequip result is the worn state read back after the call (the collector rebuilt, the row found again
+	// by its form id); UnequipObject's returned byte is only logged: in the 4-5 Dec port test it returned 0 while the
+	// suit came off. a_wornAfter < 0: the row was not found after the call.
+	constexpr bool UnequipOkFromReadback(std::uint32_t a_wornBefore, std::int32_t a_wornAfter) noexcept
+	{
+		return a_wornBefore != 0 && a_wornAfter == 0;
+	}
+
+	// F2: the item card's keys as Fallout 4 pushes them (lower case); Starfield's own interface/translate_en.txt holds
+	// both. Fallout 4's card also has $dmg, $dr, $ROF, $rng and $acc for weapon and armour stats; this build reads none.
+	inline constexpr const char* kCardKeyWeight = "$wt";
+	inline constexpr const char* kCardKeyValue = "$val";
+
+	// F2: DataObj.SortMode carries Fallout 4's own sort mode, the index its movie labels with its own keys (0 $SORT,
+	// 1 $SORT_DMG, 2 $SORT_ROF, 3 $SORT_RNG, 4 $SORT_ACC, 5 $SORT_VAL, 6 $SORT_WT). This build sorts by name, value and
+	// weight (our modes 0, 3 and 2): Fallout 4's modes 0, 5 and 6, the set Fallout 4 cycles on its Aid, Misc, Junk, Mods
+	// and Ammo tabs, in its order. The equip-state sort (our mode 1) has no Fallout 4 mode and is no longer cycled to.
+	constexpr std::uint32_t Fo4SortModeOf(std::uint32_t a_sortMode) noexcept
+	{
+		switch (a_sortMode) {
+		case 2u:
+			return 6u;   // weight: $SORT_WT
+		case 3u:
+			return 5u;   // value: $SORT_VAL
+		default:
+			return 0u;   // name: $SORT
+		}
+	}
+	constexpr std::uint32_t NextInvSortMode(std::uint32_t a_sortMode) noexcept
+	{
+		switch (a_sortMode) {
+		case 0u:
+			return 3u;   // $SORT -> $SORT_VAL
+		case 3u:
+			return 2u;   // $SORT_VAL -> $SORT_WT
+		default:
+			return 0u;   // $SORT_WT -> $SORT
+		}
+	}
+
+	// F3: Fallout 4 lists a quest in DATA only when one of its objectives is displayed (state 1) or completed (state 3):
+	// it walks the player's objective list. No running or completed flag lets a quest in, and completed quests stay listed.
+	constexpr bool ObjectiveShownInData(std::uint8_t a_state) noexcept
+	{
+		return a_state == 1 || a_state == 3;
+	}
+
+	// F4: Fallout 4's paper doll has 9 slots in SlotResists: 0 is the underwear (body) layer, whose resistances the movie
+	// adds to the torso and the four limb numbers (not to the head); 1 to 8 are leg, arm, torso and head armour. A jumpsuit
+	// is the underwear layer. The doll shows the damage types 1, 4 and 6 (ballistic, energy, radiation), one at a time.
+	inline constexpr std::size_t                  kDollSlotCount = 9;
+	inline constexpr std::size_t                  kDollUnderwearSlot = 0;
+	inline constexpr std::array<std::uint32_t, 3> kDollDamageTypes{ 1u, 4u, 6u };
+	constexpr bool DollSlotHoldsWornApparel(std::size_t a_slot) noexcept
+	{
+		return a_slot == kDollUnderwearSlot;
+	}
+	// pipboy-fix-1 pure block: end
+
 	struct ShellInvEntry
 	{
 		std::uint32_t nodeId = 0;
@@ -4474,7 +4536,7 @@ namespace
 					if (Peek(head.data + 8ull * oi, objPtr) && objPtr &&
 						Peek(objPtr + kObjectiveOwnerAt, owner) && owner == form &&
 						Peek(objPtr + kObjectiveNumberAt, num) && Peek(objPtr + kObjectiveStateAt, st) &&
-						(st == 1 || st == 3)) {
+						ObjectiveShownInData(st)) {
 						std::string objText = ReadObjectiveDisplayText(objPtr, num);
 						if (objText == std::format("Objective {}", num)) {
 							PipboyMap::QuestObjectiveCatalogEntry cat{};
@@ -4489,7 +4551,9 @@ namespace
 			}
 			const bool running = (qFlags & 0x0001u) != 0;
 			const bool completed = (qFlags & 0x0002u) != 0;
-			if (!running && !completed && objs.empty()) {
+			// F3 (pipboy-fix-1): objs holds only the objectives shown in DATA (ObjectiveShownInData); a quest with none is
+			// not listed, whatever its running or completed flags say (Fallout 4's rule; the name filter it replaces is gone)
+			if (objs.empty()) {
 				return;
 			}
 			std::string qName;
@@ -4499,15 +4563,8 @@ namespace
 					ReadPoolString(fnEntry, qName);
 				}
 			}
-			const bool hasDisplayName = !qName.empty();
-			if (!hasDisplayName) {
+			if (qName.empty()) {
 				qName = EditorIdOf(form, "TESQuest@@", 0x30);
-			}
-			if (objs.empty() && (!hasDisplayName || qName.find("_Probe") != std::string::npos ||
-				qName.find("_Bootstrap") != std::string::npos || qName.find("Keeper") != std::string::npos ||
-				qName.find("COMPreston") != std::string::npos || qName.find("_Travel") != std::string::npos ||
-				qName.find("_CoreCandidate") != std::string::npos)) {
-				return;   // Skip silent internal controller/utility quests with no player display name or objectives
 			}
 			if (qName.empty()) {
 				qName = std::format("Quest {:08X}", a_fid);
@@ -5158,6 +5215,19 @@ namespace
 		}
 	}
 
+	// F1 (pipboy-fix-1): the row's worn state in the inventory snapshot, found by form id (a sort may move its node):
+	// 1 worn, 0 not worn, -1 not found
+	std::int32_t InvWornStateOf(std::uint32_t a_formId)
+	{
+		std::scoped_lock lock(g_invDataLock);
+		for (const auto& it : g_invDataSnap.items) {
+			if (it.formId == a_formId) {
+				return it.equipState != 0 ? 1 : 0;
+			}
+		}
+		return -1;
+	}
+
 	void ToggleEquipInvItemMainThread(std::uint32_t a_nodeId)
 	{
 		if (!g_shellExtraIdsReady || !g_equipMgrSingletonRva || !g_equipObjectRva || !g_objInstanceCtorRva) {
@@ -5187,22 +5257,27 @@ namespace
 		}
 		RawObjectInstance inst{};
 		reinterpret_cast<ObjInstanceCtor_t>(g_base + g_objInstanceCtorRva)(&inst, reinterpret_cast<void*>(objForm), nullptr);
-		bool ok = false;
-		const char* action = "equip";
+		bool ret = false;
+		bool unequip = false;
 		if (target.equipState != 0 && (target.formType == 0x30 || target.formType == 0x22)) {
 			if (!g_unequipObjectRva) {
 				REX::INFO("step=inv_equip node={} form={:08X} action=unequip ok=0 reason=no_unequip_rva", a_nodeId, target.formId);
 				return;
 			}
-			action = "unequip";
-			ok = reinterpret_cast<UnequipObjectCall_t>(g_base + g_unequipObjectRva)(
+			unequip = true;
+			ret = reinterpret_cast<UnequipObjectCall_t>(g_base + g_unequipObjectRva)(
 				reinterpret_cast<void*>(equipMgr), reinterpret_cast<void*>(player), inst, nullptr, false, false, true, true, nullptr);
 		} else {
-			ok = reinterpret_cast<EquipObjectCall_t>(g_base + g_equipObjectRva)(
+			ret = reinterpret_cast<EquipObjectCall_t>(g_base + g_equipObjectRva)(
 				reinterpret_cast<void*>(equipMgr), reinterpret_cast<void*>(player), inst, nullptr, false, false, true, true, false);
 		}
-		REX::INFO("step=inv_equip node={} form={:08X} action={} ok={}", a_nodeId, target.formId, action, ok ? 1 : 0);
+		// F1 (pipboy-fix-1): rebuild the snapshot first (the collector that fills equipState), then read the row's worn
+		// state back; the unequip result is that read, never the returned byte (equip keeps its byte, logged beside it)
 		CollectShellVitalsMainThread(s_savedPage.load());
+		const std::int32_t wornAfter = InvWornStateOf(target.formId);
+		const bool         ok = unequip ? UnequipOkFromReadback(target.equipState, wornAfter) : ret;
+		REX::INFO("step=inv_equip node={} form={:08X} action={} ret={} worn_before={} worn_after={} ok={}", a_nodeId,
+			target.formId, unequip ? "unequip" : "equip", ret ? 1 : 0, target.equipState != 0 ? 1 : 0, wornAfter, ok ? 1 : 0);
 		g_pendingPartialMask.fetch_or(0x6u);   // Stats | Inv
 		if (auto* queue = RE::UIMessageQueue::GetSingleton()) {
 			queue->AddMessage(MenuName(), RE::UI_MESSAGE_TYPE::kUpdate);
@@ -5324,7 +5399,7 @@ namespace
 		const std::uint32_t invTab = std::min<std::uint32_t>(a_tab, 6u);
 		const std::int32_t  invFilter = (a_page == 1u) ? static_cast<std::int32_t>(1u << invTab) : 1;
 		a_dataObj.SetMember("InvFilter", RE::Scaleform::GFx::Value(invFilter));
-		a_dataObj.SetMember("SortMode", RE::Scaleform::GFx::Value(g_invSortMode.load(std::memory_order_relaxed)));
+		a_dataObj.SetMember("SortMode", RE::Scaleform::GFx::Value(Fo4SortModeOf(g_invSortMode.load(std::memory_order_relaxed))));   // F2
 
 		RE::Scaleform::GFx::Value selArr, pushRes;
 		if (a_dataObj.GetMember("InvSelectedItems", &selArr) && ClearAs3ArrayInPlace(selArr)) {
@@ -5593,7 +5668,7 @@ namespace
 		a_dataObj.SetMember("HeadFlags", RE::Scaleform::GFx::Value(snap.headFlags));
 		a_dataObj.SetMember("BodyFlags", RE::Scaleform::GFx::Value(snap.bodyFlags));
 		a_dataObj.SetMember("UnderwearType", RE::Scaleform::GFx::Value(std::uint32_t{ 0 }));
-		a_dataObj.SetMember("SortMode", RE::Scaleform::GFx::Value(g_invSortMode));
+		a_dataObj.SetMember("SortMode", RE::Scaleform::GFx::Value(Fo4SortModeOf(g_invSortMode.load(std::memory_order_relaxed))));   // F2
 
 		// A2.6: Stage every AS3 list build before clearing the target array so a failed CreateObject leaves
 		// prior lists intact; skip static structural lists on partial vitals refreshes once initialized for this movie.
@@ -5625,28 +5700,6 @@ namespace
 					} else {
 						REX::WARN("step=data_obj_stage_abort list=SPECIALList built={} want={}", staged.size(), kSpecialNames.size());
 					}
-				}
-			}
-
-			// SlotResists (9 empty sub-arrays 0..8 for PaperDoll)
-			RE::Scaleform::GFx::Value slotResists;
-			if (a_dataObj.GetMember("SlotResists", &slotResists) && (slotResists.IsArray() || slotResists.IsObject())) {
-				std::vector<RE::Scaleform::GFx::Value> staged;
-				staged.reserve(9);
-				bool stageOk = true;
-				for (std::size_t s = 0; s < 9; ++s) {
-					RE::Scaleform::GFx::Value subArr;
-					a_root->CreateObject(&subArr, "Array");
-					if (!(subArr.IsObject() || subArr.IsArray())) {
-						stageOk = false;
-						break;
-					}
-					staged.push_back(std::move(subArr));
-				}
-				if (stageOk) {
-					(void)ReplaceAs3ArrayFromStaged(slotResists, staged);
-				} else {
-					REX::WARN("step=data_obj_stage_abort list=SlotResists built={} want=9", staged.size());
 				}
 			}
 
@@ -5699,6 +5752,46 @@ namespace
 				(void)ReplaceAs3ArrayFromStaged(totalResists, staged);
 			} else {
 				REX::WARN("step=data_obj_stage_abort list=TotalResists built={} want={}", staged.size(), resists.size());
+			}
+		}
+
+		// F4 (pipboy-fix-1): SlotResists, 9 slots, refilled on every fill (partial ones too) so an equip or unequip shows
+		// at once. Slot 0, the underwear layer, carries the worn apparel's resistances {type, value} for the doll's three
+		// damage types; the values are the player's own (TotalResists' source: no per-item read), so they equal a jumpsuit's
+		// while it is the only armour worn. Slots 1 to 8 (limb, torso and head armour) stay empty.
+		RE::Scaleform::GFx::Value slotResists;
+		if (a_dataObj.GetMember("SlotResists", &slotResists) && (slotResists.IsArray() || slotResists.IsObject())) {
+			const std::array<double, 3> dollValues{ snap.damageResist, snap.energyResist, snap.radResist };
+			std::vector<RE::Scaleform::GFx::Value> staged;
+			staged.reserve(kDollSlotCount);
+			bool                      stageOk = true;
+			RE::Scaleform::GFx::Value slotPushRes;
+			for (std::size_t s = 0; s < kDollSlotCount && stageOk; ++s) {
+				RE::Scaleform::GFx::Value subArr;
+				a_root->CreateObject(&subArr, "Array");
+				if (!(subArr.IsObject() || subArr.IsArray())) {
+					stageOk = false;
+					break;
+				}
+				if (DollSlotHoldsWornApparel(s)) {
+					for (std::size_t d = 0; d < kDollDamageTypes.size(); ++d) {
+						RE::Scaleform::GFx::Value entry;
+						a_root->CreateObject(&entry);
+						if (!entry.IsObject()) {
+							stageOk = false;
+							break;
+						}
+						entry.SetMember("type", RE::Scaleform::GFx::Value(kDollDamageTypes[d]));
+						entry.SetMember("value", RE::Scaleform::GFx::Value(dollValues[d]));
+						subArr.Invoke("push", &slotPushRes, &entry, 1);
+					}
+				}
+				staged.push_back(std::move(subArr));
+			}
+			if (stageOk && staged.size() == kDollSlotCount) {
+				(void)ReplaceAs3ArrayFromStaged(slotResists, staged);
+			} else {
+				REX::WARN("step=data_obj_stage_abort list=SlotResists built={} want={}", staged.size(), kDollSlotCount);
 			}
 		}
 
@@ -6045,11 +6138,11 @@ namespace
 									cardArr.Invoke("push", &pushRes, &c, 1);
 								}
 							};
-							pushCard("$WT", chosen.weight, 1u);
-							pushCard("$VAL", static_cast<double>(chosen.value), 0u);
+							pushCard(kCardKeyWeight, chosen.weight, 1u);   // F2 (pipboy-fix-1): Fallout 4's own keys
+							pushCard(kCardKeyValue, static_cast<double>(chosen.value), 0u);
 							if (dollArr.IsArray() || dollArr.IsObject()) {
-								for (std::size_t si = 0; si < 9; ++si) {
-									RE::Scaleform::GFx::Value b(chosen.formType == 0x22 && si == 0);
+								for (std::size_t si = 0; si < kDollSlotCount; ++si) {   // F4: an ARMO is the underwear layer
+									RE::Scaleform::GFx::Value b(chosen.formType == 0x22 && DollSlotHoldsWornApparel(si));
 									dollArr.Invoke("push", &pushRes, &b, 1);
 								}
 							}
@@ -6091,7 +6184,7 @@ namespace
 					std::uint32_t nextSort = 0;
 					{
 						std::scoped_lock lock(g_invDataLock);
-						nextSort = (g_invSortMode.load(std::memory_order_relaxed) + 1u) % 4u;
+						nextSort = NextInvSortMode(g_invSortMode.load(std::memory_order_relaxed));   // F2 (pipboy-fix-1)
 						g_invSortMode.store(nextSort, std::memory_order_relaxed);
 						SortShellInvEntries(g_invDataSnap.items, nextSort);
 					}
@@ -6100,7 +6193,7 @@ namespace
 					if (root && g_dataObj.IsObject()) {
 						FillInvAndDataIntoDataObj(root, g_dataObj, 1u, s_savedTabs[1].load(), "SortItemList");
 					}
-					REX::INFO("step=inv_sort mode={}", nextSort);
+					REX::INFO("step=inv_sort mode={} fo4_mode={}", nextSort, Fo4SortModeOf(nextSort));
 					if (a_params.argCount >= 1 && a_params.args[0].IsObject()) {
 						RE::Scaleform::GFx::Value invPage = a_params.args[0];
 						RE::Scaleform::GFx::Value zeroArg(std::uint32_t{ 0 });
@@ -12065,21 +12158,22 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* a_sfse)
 	g_movie = ReadText(ini, L"Movie");   // FAL-614: checked below, after the stage
 	g_codeObj = ReadNumber(ini, L"CodeObj", 0) != 0;   // FAL-614 proof 1b: with Movie= only
 	g_codeObjHide = ReadNumber(ini, L"CodeObjHide", 0) != 0;   // FAL-614 proof 1c: with CodeObj=1 only
-	g_codeObjSound = ReadNumber(ini, L"CodeObjSound", 0) != 0;   // FAL-614 proof 1d: with CodeObj=1 only
+	// F5 (pipboy-fix-1): the six D-PIP-23 switches default to 1 (the owner's playable build, 5 Dec); BootOnFirstOpen stays 0
+	g_codeObjSound = ReadNumber(ini, L"CodeObjSound", 1) != 0;   // FAL-614 proof 1d: with CodeObj=1 only
 	g_codeObjInit = ReadText(ini, L"CodeObjInit");   // FAL-614 proof 2a: with CodeObj=1 only
 	const auto probe = ReadText(ini, L"CodeObjProbe");   // FAL-614 proof 2b-i: with CodeObj=1 only
 	const auto calls = ReadText(ini, L"CodeObjCalls");   // FAL-614 proof 2b-ii: with CodeObj=1 only
 	g_codeObjAt = ReadText(ini, L"CodeObjAt");   // FAL-614 S1-c: with CodeObj=1 only
 	g_codeObjPages = ReadNumber(ini, L"CodeObjPages", 0) != 0;   // S1-c: with CodeObjAt= only
-	g_populateInCall = ReadNumber(ini, L"PopulateInCall", 0) != 0;
+	g_populateInCall = ReadNumber(ini, L"PopulateInCall", 1) != 0;
 	g_lateInvalidate = ReadNumber(ini, L"LateInvalidate", 0) != 0;
-	g_statActions = ReadNumber(ini, L"StatActions", 0) != 0;
-	g_invDataAnswers = ReadNumber(ini, L"InvDataAnswers", 0) != 0;
+	g_statActions = ReadNumber(ini, L"StatActions", 1) != 0;
+	g_invDataAnswers = ReadNumber(ini, L"InvDataAnswers", 1) != 0;
 	const bool fo4ShellIni = (g_stage == 2 && g_codeObj && g_codeObjAt == "Menu_mc");
 	g_shellBackdrop = ReadNumber(ini, L"ShellBackdrop", 1) != 0;
 	g_shellVitalsFill = ReadNumber(ini, L"ShellVitalsFill", 0) != 0;
-	g_suppressDataMenu = ReadNumber(ini, L"SuppressDataMenu", 0) != 0;
-	g_tabOpensPipboy = ReadNumber(ini, L"TabOpensPipboy", 0) != 0;
+	g_suppressDataMenu = ReadNumber(ini, L"SuppressDataMenu", 1) != 0;
+	g_tabOpensPipboy = ReadNumber(ini, L"TabOpensPipboy", 1) != 0;
 	g_hideStarfieldWatch = ReadNumber(ini, L"HideStarfieldWatch", 0) != 0;
 	g_requirePickup = ReadNumber(ini, L"RequirePickup", 0) != 0;
 	const auto screenSourceRaw = ReadText(ini, L"ScreenSource");

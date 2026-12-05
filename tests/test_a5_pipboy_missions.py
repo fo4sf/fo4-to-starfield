@@ -130,10 +130,12 @@ class A5PipboyMissionTests(unittest.TestCase):
 
         # Extensible 0x800..0xBFF quest scan window for current + A4 + A7 + Act II (0x000AD0..0x000B30) missions
         self.assertIn("for (std::uint32_t localId = 0x800; localId <= 0xBFF; ++localId)", collect_fn)
-        # Silent background controller quests filtered when they lack display name and objectives
-        self.assertIn("const bool hasDisplayName = !qName.empty();", collect_fn)
-        self.assertIn('qName.find("Keeper") != std::string::npos', collect_fn)
-        self.assertIn('qName.find("COMPreston") != std::string::npos', collect_fn)
+        # Silent background controller quests: since pipboy-fix-1 F3 a quest is listed only with a displayed or completed
+        # objective (Fallout 4's rule), which leaves out every quest without one; the old name filter is gone
+        self.assertIn("if (objs.empty()) {", collect_fn)
+        self.assertIn("ObjectiveShownInData(st)", collect_fn)
+        self.assertNotIn('qName.find("Keeper") != std::string::npos', collect_fn)
+        self.assertNotIn('qName.find("COMPreston") != std::string::npos', collect_fn)
         # Catalog fallback display text & active-first objective selection
         self.assertIn("PipboyMap::LookupQuestObjectiveCatalog(a_pluginName, a_localId, num, cat)", collect_fn)
         self.assertIn("PipboyMap::SetActiveQuestObjectives(std::move(activeQuestMarkers));", collect_fn)
