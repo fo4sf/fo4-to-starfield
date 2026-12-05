@@ -43,6 +43,10 @@ smoothstep(|RArm_Collarbone translation - rest| / 0.201) (0 in the kneel, 1 in t
      (`keep_reach`; same place on screen): in pipboyDown the collarbones are still stretched (sigma 1) while the hand
      drops, and the hold scale would pull the target onto the shoulder (P2a frame 156: 5 cm), folding the arm flat
      so the elbow jumps up to 0.4 m per frame. P2 uses 0.20 m; the hold (0.36 m left, 0.26 m right) is untouched.
+  f. opt-in `fo4_shoulders` (raise port 1, variant B, 5 Dec 2026): each shoulder joint is moved onto Fallout 4's
+     stretched shoulder joint (scaled about the lens by hold_scale x k_arm) by translating its clavicle, and the left
+     elbow keeps Fallout 4's bend plane instead of (c): Fallout 4's own hold distance cannot be reached from
+     Starfield's shoulders (the arm locks straight along the view).
 With sigma = 0 every step is the P1 solver unchanged. `ease_ends` mixes the clip's first and last frames with the
 vanilla frame 0 so the idle starts and ends on it.
 
@@ -189,6 +193,13 @@ class PipboyMode:
     stretch_bone: str = "RArm_Collarbone"
     stretch_full_m: float = 0.201
     min_reach_m: float = 0.0       # (e) 0 = off; see keep_reach
+    # (f) raise port 1, variant B (5 Dec 2026): Fallout 4's own shoulders. Fallout 4 reaches its 0.50 m hold by
+    # TRANSLATING its collarbones (0.20 m, shoulders 0.71 m apart, 0.27 m in front of the lens); from Starfield's own
+    # shoulders the arm cannot reach that far (it locks straight along the view: P1's sleeve). With fo4_shoulders each
+    # shoulder joint is moved, by translating its clavicle, onto Fallout 4's shoulder joint scaled about the lens by the
+    # same hold_scale x k_arm as the wrists, in proportion to sigma, and the arm bends in Fallout 4's own plane (the
+    # rotation transfer's elbow) instead of toward the vanilla elbow. The body keeps Starfield's hold (a).
+    fo4_shoulders: bool = False
 
     @classmethod
     def from_vanilla(cls, sf: Skel, body_frame, elbow_frames, hold_scale: float, **kw) -> "PipboyMode":
@@ -214,7 +225,7 @@ class PipboyMode:
                 "elbow_offset_cam_m": [round(x, 4) for x in self.elbow_offset_cam],
                 "hold_scale": round(self.hold_scale, 5), "stretch_bone": self.stretch_bone,
                 "stretch_full_m": self.stretch_full_m, "min_reach_m": self.min_reach_m,
-                "body_bones": sorted(self.body_cam)}
+                "fo4_shoulders": self.fo4_shoulders, "body_bones": sorted(self.body_cam)}
 
 
 def keep_reach(cam_t, target, shoulder, r_min: float) -> tuple:
@@ -422,6 +433,18 @@ class FirstPersonRetargeter:
             frame[ci] = (_add(frame[ci][0], shift), frame[ci][1])
             self.stats["shoulder_shift_m"].append(math.sqrt(sum(x * x for x in shift)))
             world = world_of(sf.parents, frame)
+        fo4_sh = sigma > 0 and self.pipboy.fo4_shoulders
+        if fo4_sh:                                      # (f) each shoulder onto Fallout 4's, by its clavicle
+            k = self.pipboy.hold_scale * self.k_arm
+            for sb, fb in zip(SHOULDERS_SF, SHOULDERS_FO4):
+                want = _add(cam_t, _scale(_sub(fw[fix[fb]][0], fo4_cam_t), k))
+                delta = _scale(_sub(want, world[six[sb]][0]), sigma)
+                ci = sf.parents[six[sb]]
+                p = sf.parents[ci]
+                pq = hrt.IDENTITY if p < 0 else world[p][1]
+                frame[ci] = (_add(frame[ci][0], aa.q_rotate(aa.q_conj(pq), delta)), frame[ci][1])
+                self.stats.setdefault("clavicle_stretch_m", []).append(math.sqrt(sum(x * x for x in delta)))
+            world = world_of(sf.parents, frame)
         if self.arm_ik:
             rots = {}
             wants = {a[0]: self.map_point(fw[fix[a[4]]][0], fo4_cam_t, cam_t) for a in ARMS_SF}
@@ -439,7 +462,7 @@ class FirstPersonRetargeter:
                 want_t = wants[side]
                 wrist_wants[wri] = want_t
                 pole = aa.q_rotate(cam_q, (0.0, 0.0, 1.0))          # fallback only: below the view
-                if sigma > 0 and side == "L":           # (c) the elbow out to the left, as vanilla holds it
+                if sigma > 0 and side == "L" and not fo4_sh:   # (c) the elbow out to the left, as vanilla holds it
                     pole_pt = _lerp(el, _add(sh, cam_to_model(cam_q, self.pipboy.elbow_offset_cam)), sigma)
                     new_el, reached, miss = two_bone_ik_pole(sh, el, wr, want_t, pole_pt, pole)
                 else:

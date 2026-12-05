@@ -138,3 +138,31 @@ view); a 161 deg parent-local turn of the left wrist at P2a f159 (P2b f595) whil
    L_Arm, or a separate device object).
 6. Fallout 4's clip events (`UIPipBoyAccessUp/Down` sounds, `pipboyClamp`, `BootUp`, `pipboyIdleRoot`) are listed in
    the probe report but not written; the vanilla `.afx` has no events.
+
+## 7. Raise port 1: own records (5 Dec 2026, D-PIP-22 / D-PIP-25) [built, not run]
+
+P2 ran in game on 27 Nov (PASS: clean raise, device face-on). `scripts/probes/stage_pipboy_raise1.py` moves it off the
+vanilla override onto records of our own, for the DLL's existing arm keys (`ArmRaiseIdle`, `ArmLowerIdle`; no DLL
+change). Private output: `D:\FO4SF-Owner-Tests\pipboy-raise1-20261205` (BUILD.md there has the game rows).
+
+- **Records** `FO4SFPipboyArm.esm` (master Starfield.esm, add-only, one top group IDLE): `FO4SF_PipboyUp` 01000800,
+  `FO4SF_PipboyIdle` 01000801, `FO4SF_PipboyDown` 01000802, each a copy of Starfield's IDLE 000C154F
+  `idleexaminewatch` with only EDID and GNAM changed (DNAM `Human_1stPersonRoot.agx`, ENAM `DynamicIdle`, ANAM 8 zero
+  bytes, FNAM 01, record flags 0, form version 581). `check_plugin` refuses anything else (an override, a CELL / WRLD /
+  REFR, another group).
+- **Clips** under our own folder `actors\human\_1stperson\animations\fo4sf\pipboy\` (never a vanilla path):
+  `fo4sf_pipboyup` = P2a's sequence (pipboyUp 0-26 + pipboyIdle 1-118 + pipboyDown 0-20, 166 f; variant A's .af is
+  byte-identical to P2a's) with the graph event `pipboyOpened` at frame 26; `fo4sf_pipboyidle` = pipboyIdle 0-1200;
+  `fo4sf_pipboydown` = pipboyDown 0-20 with `pipboyClosed` at frame 11. Fallout 4's `SoundPlay.*` annotations are not
+  written (Fallout 4's sound system; sound route F18).
+- **Hold**: no first-person DynamicIdle of Starfield loops (the four that exist are one-shot; no .afx in
+  `Starfield - Animations.ba2` carries a loop flag (22 flag names in use); the `NT_DYNAMIC_ANIMATION` node of `1stPerson_MeleeActions.agx` has no loop
+  property). The screen's pause freezes the clip (PB-HOLD-1), so the raise clip carries Fallout 4's hold section long
+  enough to be under the pause when the screen opens, and Fallout 4's own lower at its end in case no lower is sent.
+- **Variant B** (Fallout 4's own hold distance, 0.50 m): from Starfield's shoulders the arm cannot reach it (device
+  0.446 m, elbow locked straight, forearm 36 deg to the view axis: P1's sleeve, 143 frames). `PipboyMode.fo4_shoulders`
+  (module doc, f) moves each shoulder onto Fallout 4's stretched shoulder by translating its clavicle (0.33 m):
+  device 0.493 m, 8.8 deg off axis, forearm 76 deg to the view, elbow 155 deg (Fallout 4: 0.500 m, 9.9, 79, 147).
+- **INI** (only the arm keys change): `ArmRaiseIdle=FO4SF_PipboyUp`, `ArmRaiseMs=900` (Fallout 4's `pipboyOpened`
+  at 867 ms plus one frame, so the clip's own event, if the graph delivers it, opens the screen first),
+  `ArmLowerIdle=FO4SF_PipboyDown`, `ArmLowerMs=400` (`pipboyClosed` at 367 ms plus one frame).

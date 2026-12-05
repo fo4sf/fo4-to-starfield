@@ -363,6 +363,43 @@ class PipboyModeTests(unittest.TestCase):
         self.assertGreater(cos, 1 - 1e-9)                                     # ... on the same ray
         self.assertAlmostEqual(math.dist(sw[self.six["L_Wrist"]][0], sw[self.six["L_Biceps"]][0]), 0.30, places=6)
 
+    def test_fo4_shoulders_put_each_shoulder_on_fallout4s_by_its_clavicle(self):
+        """(f), raise port 1 variant B: at sigma 1 each Starfield shoulder joint sits on Fallout 4's (stretched) shoulder
+        joint scaled about the lens by hold_scale x k_arm, the move is carried by the clavicle's translation, the body
+        keeps the reference hold, and the wrist still lands on its target. The toy k_arm is 0.95, so hold_scale 1 / 0.95
+        is Fallout 4's own geometry about the lens."""
+        mode = fpr.PipboyMode(self.mode.body_cam, self.mode.shoulder_centre_cam, self.mode.elbow_offset_cam, 1 / 0.95,
+                              fo4_shoulders=True)
+        rt = fpr.FirstPersonRetargeter(self.fo4, self.sf, pipboy=mode).prepare()
+        self.assertTrue(rt.report["pipboy"]["fo4_shoulders"])
+        fr = _stretched(self.fo4, 0.201, pitch_deg=-16)
+        out = rt.pose(fr)
+        sw, fw = _world(self.sf, out), _world(self.fo4, fr)
+        for sb, fb in (("L_Biceps", "LArm_UpperArm"), ("R_Biceps", "RArm_UpperArm")):
+            self.assertLess(math.dist(self.cs(self.sf, sw, sb), self.cs(self.fo4, fw, fb)), 1e-6, sb)
+        p2 = self.rt.pose(fr)                                             # the same frame without (f)
+        six = self.six
+        for c in ("L_Clavicle", "R_Clavicle"):
+            self.assertGreater(math.dist(out[six[c]][0], p2[six[c]][0]), 0.05, c)
+        for b in ("C_Chest", "C_Head", "COM"):
+            self.assertLess(math.dist(out[six[b]][0], p2[six[b]][0]), 1e-9, b)
+            self.assertLess(aa.q_angle(out[six[b]][1], p2[six[b]][1]), 1e-9, b)
+        self.assertEqual(len(rt.stats["clavicle_stretch_m"]), 2)
+        want_l = self.cs(self.fo4, fw, "LArm_Hand")
+        self.assertLess(math.dist(self.cs(self.sf, sw, "L_Wrist"), want_l), 1e-6)
+
+    def test_fo4_shoulders_change_nothing_without_the_stretch(self):
+        mode = fpr.PipboyMode(self.mode.body_cam, self.mode.shoulder_centre_cam, self.mode.elbow_offset_cam, 1 / 0.95,
+                              fo4_shoulders=True)
+        rt = fpr.FirstPersonRetargeter(self.fo4, self.sf, pipboy=mode).prepare()
+        fr = _rest_frame(self.fo4)
+        a, b = rt.pose(fr), self.plain.pose(fr)
+        self.assertEqual(rt.stats["sigma"], [0.0])
+        self.assertNotIn("clavicle_stretch_m", rt.stats)
+        for (ta, qa), (tb, qb) in zip(a, b):
+            self.assertLess(math.dist(ta, tb), 1e-12)
+            self.assertLess(aa.q_angle(qa, qb), 1e-9)
+
     def test_prepare_checks_the_mode(self):
         bad = fpr.PipboyMode(dict(self.mode.body_cam, NoSuchBone=hrt.IDENTITY), (0, 0, 0), (0, 0, 0), 0.5)
         with self.assertRaises(hrt.RetargetError):
