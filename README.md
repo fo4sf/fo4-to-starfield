@@ -16,12 +16,15 @@ set of in-game screenshots: they show Bethesda-owned visuals and are excluded fr
 [What comes next](#what-comes-after-this-stage) · [Pictures](#see-the-work) · [How it works](#how-it-works) ·
 [Roadmap](docs/ROADMAP.md) · [Journal](docs/JOURNAL.md) · [Docs index](docs/README.md)
 
-**Where it stands (21 Nov 2026):** the Commonwealth exterior, 16 interiors, a new game from Vault 111 and a cut-down
-first mission have run in Starfield on the owner's test PC (seen in game, first in October 2026). This stage works on
-the launcher and the hardest mechanics. On 18 and 19 Nov a "candidate" build (a bundle of 21 to 22 of our plugins)
-ran in the game for the first time: the Pip-Boy crash is fixed, the start of a new game is being rebuilt as a set of
-choices made before anything loads, and two crashes were found and traced (details under "What is new"). Most of the
-work since 16 Nov sits in open draft pull requests, and the project is now preparing to bring what is ready into main.
+**Where it stands (10 Dec 2026):** the Commonwealth exterior, 16 interiors, a new game from Vault 111 and a cut-down
+first mission have run in Starfield on the owner's test PC (seen in game, first in October 2026). On 22 Nov a new game
+ran through the vault, the lift and Concord to a completed short first mission with no crash, and that build is on main
+([#849](https://github.com/fo4sf/fo4-to-starfield/pull/849), [#850](https://github.com/fo4sf/fo4-to-starfield/pull/850)).
+On 5 Dec the owner set the order of work: finish the Pip-Boy, then the Vault 111 exit, then power armor leading into
+the Concord mission, then weapons, mission testing and the core. Since late November most work is in draft pull requests
+or in local test builds on the game PC that are not yet in this repository: an exit lift that lands every time (seen in
+game, 2 Dec) and a Pip-Boy on the wrist at Fallout 4's size with a moving arm (seen in game, 6 Dec), whose glass is still
+too grey. Nothing has been merged to main since 26 Nov.
 
 Every status on this page carries one of three labels: **seen in game** (on the owner's test PC, with the date),
 **offline tests only** (code and tests, nothing run in the game yet) or **not started**. Dates are UTC.
@@ -30,6 +33,57 @@ Every status on this page carries one of three labels: **seen in game** (on the 
 
 Newest first.
 
+- **10 Dec 2026: rules for Warfare's lore (the owner).** Lore questions are answered by research (the games first,
+  then the developers, then the community), not by the owner one at a time. The Brotherhood of Steel's chapters stay
+  separate factions, and the start year the player picks decides which exist and in what form. The TV show's timeline
+  is avoided. An option keeps Warfare closer to canon; anything non-canon stays where canon is silent or unclear.
+  Decisions only: **not started**.
+- **6 to 9 Dec 2026: the Pip-Boy's glass, and Fallout 4's screen effect.** Making the glass glow with Starfield's own
+  materials failed in four builds (black, washed-out or see-through glass). Our text-to-background contrast is about 2.2
+  against about 4.6 measured in Fallout 4. Our own rewrite of Fallout 4's screen effect (scanlines, glow, roll, flicker)
+  runs right after Starfield draws the page, about 23 microseconds a frame, no frame-rate change, no crash (**seen in
+  game, 9 Dec**); putting the page on a second glowing glass shape failed. Next: that effect on today's glass (**offline
+  tests only**, 60 of 60) and a dark glass texture of our own, shared with terminals. RADIO has no stations yet.
+  Local test builds, not yet in this repository.
+- **5 and 6 Dec 2026: the Pip-Boy on the wrist, at Fallout 4's size.** With every Fallout 4 menu switch on, the shell,
+  five pages, the boot movie, the inventory, quests and 311 map markers ran with no crash. The live menu now shows on the
+  worn Pip-Boy's glass; drawing the arms with their own narrower view, as Fallout 4 does, makes them about 4.3 times
+  larger while the world keeps its scale; the arm idles and Fallout 4's page-change clips play (11 of 11); third person
+  and close and reopen work. **Seen in game, 5 and 6 Dec**, installed in the owner's game on 6 Dec. With the world paused
+  the arm still drops. Local test build, not yet in this repository.
+- **3 and 5 Dec 2026: port first, and a new order of work (the owner).** A system is now moved over from Fallout 4 as it
+  is and then wired to what Starfield has, one system per test. The order: the Pip-Boy, the Vault 111 exit, power armor
+  leading into the Concord mission, weapons, mission testing, then the core. A first power armor port test is built
+  (**offline tests only**) and waits its turn. Gemini runs studies whose reports stay private; Grok checks code offline
+  and posts on [#32](https://github.com/fo4sf/fo4-to-starfield/issues/32).
+- **29 Nov to 3 Dec 2026: the Vault 111 lift lands every time.** The exit lock after a reload was traced to the marker
+  the lift sends the player to; a marker that nothing else holds lands 3 of 3
+  ([#875](https://github.com/fo4sf/fo4-to-starfield/pull/875), draft). A later build brings the surface cog
+  back for every arrival (13 of 13), the player ends at the top (9 of 9) and the next ride down is accepted (7 of 7), also
+  after death and main-menu loads, with no god mode. **Seen in game, 2 Dec.** Flaws: the cog is seen arriving for about a
+  second and the arrival is off centre. Next: a floor at the top, as in Fallout 4; a moved invisible box of Starfield's
+  holds the player (**seen in game, 3 Dec**). Local test build, not yet in this repository.
+- **25 to 28 Nov 2026: candidate builds walk the opening again and again.** The game now starts inside the closed cryo
+  pod, the door opens and the player walks out; a lit status page shows on the wrist glass; the ride down carries the
+  rider; raiders fight; Codsworth's talk starts the mission (**seen in game, 25 to 27 Nov**). A hang on the ride up came
+  and went (fixed 28 Nov, none in about 10 rides), but after a save load the move to the surface could miss. On 28 Nov
+  builds paused for a full review; the owner ended the pause on 3 Dec. Drafts
+  [#852](https://github.com/fo4sf/fo4-to-starfield/pull/852) and [#853](https://github.com/fo4sf/fo4-to-starfield/pull/853).
+- **23 Nov 2026: Fallout 4 animations on robots, people and creatures.** Mr. Handy, built from Codsworth's parts on his own
+  Fallout 4 skeleton, hovers and moves all three arms and eye stalks with his own clips; Codsworth on that body talks
+  through Starfield's own conversation system. A Fallout 4 idle plays on a Starfield human, a radroach and a deathclaw
+  move with their own look, and a gun's slide plays a clip of ours. **Seen in game, 23 Nov** (test plugins, removed
+  after). Gun sounds do not play yet. Drafts [#854](https://github.com/fo4sf/fo4-to-starfield/pull/854) to
+  [#856](https://github.com/fo4sf/fo4-to-starfield/pull/856). The same day the owner decided Fallout 76 will be converted.
+- **22 and 23 Nov 2026: a new game runs to a completed first mission, and main is what ran.** New game, vault, lift,
+  Codsworth, Concord, Preston, mission complete with its reward, the next mission starts, no crash (**seen in game,
+  22 Nov**); a second build added the fight with god mode off and cold reloads. Merged as
+  [#849](https://github.com/fo4sf/fo4-to-starfield/pull/849) and [#850](https://github.com/fo4sf/fo4-to-starfield/pull/850).
+  The next goal is that first mission in full, as Fallout 4 plays it ([#851](https://github.com/fo4sf/fo4-to-starfield/pull/851),
+  plan, draft). Character-system notes ([#843](https://github.com/fo4sf/fo4-to-starfield/pull/843),
+  [#844](https://github.com/fo4sf/fo4-to-starfield/pull/844)) and launcher tools
+  ([#842](https://github.com/fo4sf/fo4-to-starfield/pull/842), [#848](https://github.com/fo4sf/fo4-to-starfield/pull/848))
+  merged too: **offline tests only**.
 - **21 Nov 2026: the Fallout 4 start runs from a new game to the Commonwealth.** On a 13-plugin build (only what the
   Fallout 4 story path needs), a new game starts in Vault 111, the character box appears once, the Pip-Boy and the
   vault door console work, the exit lift rides up and the player lands on the hill above Sanctuary Hills with no crash,
@@ -37,12 +91,13 @@ Newest first.
   **Seen in game, 21 Nov**, with three console shortcuts for the tester (picking up the Pip-Boy, activating the console,
   and standing on the lift platform: pressing E on them directly did not work). Not working yet: the screen does not fade
   in after the landing (lifted by console), and talking to Codsworth opens nothing, so the first mission cannot yet be
-  started by play. Main now holds the merged integration branch ([#838](https://github.com/fo4sf/fo4-to-starfield/pull/838)),
+  started by play (both work since 22 Nov, see above). Main now holds the merged integration branch ([#838](https://github.com/fo4sf/fo4-to-starfield/pull/838)),
   whose code is otherwise **offline tests only**; the survival and other experimental systems are off by default.
 - **18 to 20 Nov 2026: the first candidate build runs in the game.** Our plugins now share one store of values
   (`FO4SFCoreValues.esm`) and a checker that refuses a bundle whose plugins disagree about ids
-  ([#831](https://github.com/fo4sf/fo4-to-starfield/pull/831), draft). Four bundles were tried on the owner's test PC;
-  the report below is of the third one (2c). Nothing of this is on main yet.
+  ([#831](https://github.com/fo4sf/fo4-to-starfield/pull/831), since closed; its content went on in later rounds). Four
+  bundles were tried on the owner's test PC; the report below is of the third one (2c). That line reached main with the
+  build of 22 Nov (see above).
   - **Pip-Boy: the crash is fixed.** Ten open and close cycles, no crash; Tab closes it; the map page shows the
     Commonwealth picture with 309 markers. **Seen in game, 19 Nov.** The boot sequence plays on the first open, but as
     flat strips over the world, and the wrist raise is accepted by the game and not visible. **Not working yet.**
@@ -54,7 +109,7 @@ Newest first.
     lands in Sanctuary Hills, not in Vault 111). The room, the choice boxes and the Warfare landing **seen in game,
     19 Nov**; the Story path stops after its second character box and the Warfare start does not fade in. **Partly
     working.** A real set-up screen and an options list in the style of S.T.A.L.K.E.R. Anomaly and GAMMA are in study
-    ([#833](https://github.com/fo4sf/fo4-to-starfield/pull/833), draft).
+    ([#833](https://github.com/fo4sf/fo4-to-starfield/pull/833), since closed).
   - **Two crashes found, one traced.** Arriving outdoors crashed the game every time the route-loot plugin was loaded
     (2 of 2) and never when it was held off (2 of 2). Pressing the map key outdoors crashed in Starfield's own star-map
     code when our plugin tried to block it; hiding the star map instead passes (**seen in game, 20 Nov**).
@@ -76,7 +131,7 @@ Newest first.
   panel from the vault plays its clips in Starfield from a script of ours, and each ends at about the clip's own
   length; its lid's parts are seen moving on the first call, and its button pressing and returning. **Seen in game,
   12 Nov.** The glass itself and the motions in progress have not been seen yet, and the scene's four console stages in
-  a row are not built ([#747](https://github.com/fo4sf/fo4-to-starfield/pull/747), open). **Not working end to end
+  a row are not built ([#747](https://github.com/fo4sf/fo4-to-starfield/pull/747), merged 12 Nov). **Not working end to end
   yet.**
 - **11 and 12 Nov: Fallout 4 pieces in Starfield's build menu.** At the Red Rocket workbench of our converted
   Commonwealth, Starfield's build menu lists 34 Fallout 4 pieces (walls, roofs, crates, barrels and more, with the models
@@ -126,12 +181,12 @@ Newest first.
   the menu neither pauses the game nor takes input.
 - **10 Nov: the Pip-Boy, second step: live data in, a button click out.** Our menu shows a line of live text, the
   player's position, and it matched the game's own reading. A click on the menu's button is heard by our plugin, and
-  the count goes back onto the screen ([draft #711](https://github.com/fo4sf/fo4-to-starfield/pull/711)).
+  the count goes back onto the screen ([#711](https://github.com/fo4sf/fo4-to-starfield/pull/711)).
   **Seen in game, 10 Nov** (three short sessions). With one setting the menu takes the mouse and the movement keys;
   nothing pauses the game yet. Two more parts of the same draft are **offline tests only** (71 tests pass on the test
   PC): letting a quest script ask our plugin a question, and keeping a small file beside each save.
 - **10 Nov: a base for radiation.** Our own "Rads" value exists in the game, stores a number and gives it back
-  (**seen in game, 10 Nov**; [draft #709](https://github.com/fo4sf/fo4-to-starfield/pull/709)). Raising it through a
+  (**seen in game, 10 Nov**; [#709](https://github.com/fo4sf/fo4-to-starfield/pull/709)). Raising it through a
   spell crashed the game twice. The crash record points to a likely cause: the spell's effect was written without
   naming the value it should change. This is unconfirmed until the fixed build runs. Fix in progress.
 - **10 Nov: the launcher recovers an interrupted install.** It refuses Play, shows what it would restore, and puts the
@@ -150,20 +205,20 @@ Newest first.
 
 ## What we are working on now
 
-**This stage** (the owner, 10 Nov 2026): get the launcher ready, and take on the hardest Starfield mechanics first. Updated 20 Nov: see the 18 to 20 Nov entry above for the candidate-build results; the table below still shows each track's last dated proof.
+**This stage** (the owner, 10 Nov 2026): get the launcher ready, and take on the hardest Starfield mechanics first. Updated 10 Dec: the owner's order of 5 Dec now leads (see "Where it stands"), and the entries above from 18 Nov on hold the newer results; the table below shows each track's last dated proof up to 20 Nov, with the Pip-Boy and Vault 111 exit rows updated.
 In the table below, "settlements" are Fallout 4's and "C.A.M.P.s" are Fallout 76's player camps.
 
 | Track | What exists today | Where it was seen |
 |---|---|---|
 | **Launcher** | Finds both games, fixes the load order (keeping any valid order), starts the game (with a crash recorder when that setting is on); recovers an interrupted install; warns when script logging is off. Our native plugins keep their files beside the saves, out of the game folder | Recovery and load order: offline tests only (10 and 11 Nov). Native plugins' folder: seen in game, 11 Nov |
-| **Pip-Boy** | Our own menu with Fallout 4's five tabs; filled so far: stats with the game's clock, the inventory, a world page, and a quest page with the mission's name read from the game. Since 12 Nov the quest page also shows the mission's current stage, read live, and shows the new stage after it changes ([#749](https://github.com/fo4sf/fo4-to-starfield/pull/749), open). Keys and the mouse move through it; Tab, Esc, F10 and its CLOSE button close it. Decided: it sits on the wrist, as in Fallout 4; the flat menu is the base and fallback. A first test for a screen on an object in the world is on main ([#717](https://github.com/fo4sf/fo4-to-starfield/pull/717)) | Flat menu: seen in game, 11 Nov; quest stage: seen in game, 12 Nov. Wrist: offline tests only |
+| **Pip-Boy** | Our own menu with Fallout 4's five tabs; filled so far: stats with the game's clock, the inventory, a world page, and a quest page with the mission's name read from the game. Since 12 Nov the quest page also shows the mission's current stage, read live, and shows the new stage after it changes ([#749](https://github.com/fo4sf/fo4-to-starfield/pull/749), merged). Keys and the mouse move through it; Tab, Esc, F10 and its CLOSE button close it. Decided: it sits on the wrist, as in Fallout 4; the flat menu is the base and fallback. A first test for a screen on an object in the world is on main ([#717](https://github.com/fo4sf/fo4-to-starfield/pull/717)) | Flat menu: seen in game, 11 Nov; quest stage: seen in game, 12 Nov. Wrist: seen in game, 5 and 6 Dec (local test build, not yet in this repository; see "What is new") |
 | **Map** | Commonwealth markers on the map (31 Oct). A storage test for the terrain core (our converted exterior) crashed 32 s after travel to Red Rocket, only with the test's add-on plugin installed (the same trip without it is fine); fix in progress | Seen in game, 31 Oct; crash seen 10 Nov |
 | **Radiation base** | A "Rads" value: a spell raises it, it lowers current health, and RadAway lowers it through a script of ours; mutations and more will hang from it. Lowering the maximum health is not shown yet | Seen in game, 11 Nov |
 | **Power armor** | Entered by a script of ours: a stand-in suit goes on and comes off, and our "in power armor" value follows. Starfield's own entry call refused our chair or crashed | Seen in game, 11 Nov |
 | **Player creation** | A survey of Starfield's character-creation functions | Not started |
 | **Settlements and C.A.M.P.s** | A kit stands a workbench that works as a workshop, and Starfield's outpost beacon as a C.A.M.P.; 34 Fallout 4 pieces are in the build menu with our own pictures, and two were built | Seen in game, 11 and 12 Nov |
 | **Our own planet** | A planet of ours, loaded from our records. Some always-loaded objects (persistent references) still land in the wrong world | Seen in game, 29 Oct (partial) |
-| **Vault 111's exit** | A script of ours plays animations on one of Starfield's own animated objects and hears each clip end. A converted Fallout 4 control panel plays its clips from a script of ours: its lid's parts are seen moving on the first call and its button pressing and returning; the glass itself and the motions in progress are not seen yet, and the scene's four console stages in a row are not built ([#747](https://github.com/fo4sf/fo4-to-starfield/pull/747)). A script of ours puts the player into four of Starfield's own play-once furnitures and receives the enter, sit, exit and get-up events. None of the four ends by itself; a second activation from the script ends it. No pose specific to a furniture was seen ([#748](https://github.com/fo4sf/fo4-to-starfield/pull/748)) | Starfield's object: seen in game, 12 Nov. Converted panel: seen in game, 12 Nov (button, and the lid's parts on the first call); not working end to end yet. Furnitures: seen in game, 12 Nov |
+| **Vault 111's exit** | A script of ours plays animations on one of Starfield's own animated objects and hears each clip end. A converted Fallout 4 control panel plays its clips from a script of ours: its lid's parts are seen moving on the first call and its button pressing and returning; the glass itself and the motions in progress are not seen yet, and the scene's four console stages in a row are not built ([#747](https://github.com/fo4sf/fo4-to-starfield/pull/747)). A script of ours puts the player into four of Starfield's own play-once furnitures and receives the enter, sit, exit and get-up events. None of the four ends by itself; a second activation from the script ends it. No pose specific to a furniture was seen ([#748](https://github.com/fo4sf/fo4-to-starfield/pull/748)) | Starfield's object: seen in game, 12 Nov. Converted panel: seen in game, 12 Nov (button, and the lid's parts on the first call); not working end to end yet. Furnitures: seen in game, 12 Nov. The lift exit that lands every time: seen in game, 2 Dec (local test build, not yet in this repository; see "What is new") |
 
 On 10 Nov we read Starfield's own files, changing nothing. It has functions for outposts, workshops, character
 creation, map markers and fast travel. It has more than 70 environmental hazard records and affliction values, and
@@ -204,7 +259,8 @@ Phase 0, the Commonwealth test slice, was closed by the owner on 24 October 2026
 ## What comes after this stage
 
 The owner's order of work (10 Nov 2026, [roadmap](docs/ROADMAP.md#current-update-10-november-2026-the-order-of-work)).
-Step 1 is the stage described above; steps 2 and 3 come after it:
+Step 1 is the stage described above; steps 2 and 3 come after it. Inside step 1 the owner set a newer order on 5 Dec
+2026: the Pip-Boy, the Vault 111 exit, power armor and the Concord mission, weapons, mission testing, then the core.
 
 1. **The hard core first**: the map, the Pip-Boy, our own planet, and the bridge between scripts and our plugins.
 2. **Then the work with a proven recipe that is mostly volume**: installing the 253 built interiors, more exterior
