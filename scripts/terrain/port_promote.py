@@ -314,6 +314,17 @@ def promote(refs, placed, containers_table, items_table, names=None, starfield_e
             item_meta_fn=_item_meta,
             explicit_loot_map=explicit_loot_map,
         )
+        # Keep shared MISC records consistent across world-placed `items` and container `loot_items`:
+        # PluginSpike's Promotions.Base / ResolveLootMiscItem refuse any (name, value, weight) mismatch on
+        # a shared edid. Adopt the FO4-derived metadata from `loot_items` for any overlapping placed item.
+        loot_meta_by_edid = {
+            li["edid"]: (li["name"], int(li["value"]), float(li["weight"]))
+            for li in loot_items
+        }
+        for it in out["items"]:
+            shared = loot_meta_by_edid.get(it["edid"])
+            if shared is not None:
+                it["name"], it["value"], it["weight"] = shared
         out["loot_items"] = loot_items
         report["fo4_loot"] = loot_rep
 

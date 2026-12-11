@@ -156,6 +156,46 @@ class FurnitureTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "furniture need --starfield-data"):
             port_promote.promote(refs, [refs[0]["formkey"]], CONT_TABLE, ITEM_TABLE, furniture_bases=FURN)
 
+    def test_fo4_loot_unifies_shared_misc_metadata_with_placed_items(self):
+        """When --fo4-loot resolves a container item that shares an EDID with a world-placed MISC item,
+        both entries must carry identical (name, value, weight) so PluginSpike accepts the shared record."""
+        from fo4sf import fo4loot
+
+        refs = [
+            ref("000901", "Container", "MetalBox01", base="0B0001:Fallout4.esm", model="meshes\\Furniture\\Box.nif"),
+            ref("000902", "MiscItem", "DuctTape01", base="04D1F2:Fallout4.esm", model="meshes\\Props\\DuctTape.nif"),
+        ]
+        idx = fo4loot.Fo4LootIndex()
+        idx.containers["0B0001:Fallout4.esm"] = {
+            "edid": "MetalBox01",
+            "entries": [("04D1F2:Fallout4.esm", 1)],
+        }
+        idx.items["04D1F2:Fallout4.esm"] = {
+            "edid": "DuctTape01",
+            "full": "Duct Tape",
+            "model": "meshes\\Props\\DuctTape.nif",
+            "value": 12,
+            "weight": 0.25,
+        }
+        manifest_models = {"meshes/props/ducttape.nif": "fo4port\\props\\ducttape.nif"}
+        doc = port_promote.promote(
+            refs,
+            [r["formkey"] for r in refs],
+            CONT_TABLE,
+            ITEM_TABLE,
+            names={"04D1F2:Fallout4.esm": "Duct Tape"},
+            fo4_loot=True,
+            loot_index=idx,
+            manifest_models=manifest_models,
+        )
+        self.assertEqual(len(doc["loot_items"]), 1)
+        self.assertEqual(len(doc["items"]), 1)
+        li = doc["loot_items"][0]
+        it = doc["items"][0]
+        self.assertEqual(li["edid"], it["edid"])
+        self.assertEqual((it["name"], it["value"], it["weight"]), (li["name"], li["value"], li["weight"]))
+        self.assertEqual(it["name"], "Duct Tape")
+
 
 if __name__ == "__main__":
     unittest.main()
