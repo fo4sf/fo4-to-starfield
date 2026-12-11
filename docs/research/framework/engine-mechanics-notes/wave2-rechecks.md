@@ -20,7 +20,7 @@ What I read:
 What it says:
 - SFSE's own `SFSEMenuInterface` (version 2) offers only two callbacks: `RegisterMenuMovieCreated` (called after any
   menu's `IMenu::LoadMovie`) and `RegisterScaleformManagerCreated`. It has **no** function to register a new menu.
-  **verified** (PluginAPI.h lines 118 to 134; Hooks_Scaleform.cpp hooks `IMenu_LoadMovie` at RelocAddr 0x02551AB0).
+  **verified** (PluginAPI.h lines 118 to 134; Hooks_Scaleform.cpp hooks `IMenu_LoadMovie`).
 - CommonLibSF wraps the engine's own `UI::RegisterMenu(const char* name, Create_t* create, bool flag)` through
   Address Library ID 130463, with `IsMenuRegistered`, `GetMenu`, `menuMap` at UI+0x470. `IMenu` flags are still
   unnamed (`Flag0`, `Flag1`, ... `Flag27`), so which bit means "pause game" is not documented there. **verified**
@@ -34,7 +34,7 @@ What it says:
 - PULSAR (GPL-3.0, author no longer developing, "Starfield 1.16.244" required) registers a native Scaleform
   `LobbyMenu` meant to load `Interface/pulsar_lobby.swf`. Its notes: CommonLibSF's `IMenu` vtable thunks and the
   Scaleform heap singleton ID are "stale {0}" and crashed; it instead copies the engine's real IMenu vtable
-  (REL::ID 475515), runs the engine's base IMenu constructor (offset 0x25516B0), sets flags `0x40483` copied from
+  (REL::ID 475515), runs the engine's base IMenu constructor, sets flags `0x40483` copied from
   LoadingMenu, and inserts its creator straight into `menuMap` ("CONFIRMED in-game"). Its `GetRootPath` returns ""
   because "file path here crashed the engine". **verified** (LobbyMenu.cpp comments). Whether its custom SWF actually
   draws is **unresolved**: the code shows registration and open/close, not a rendered custom movie.

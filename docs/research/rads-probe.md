@@ -23,7 +23,7 @@ Task: FAL-213. Status: **run in game five times; the crash is fixed; our spell h
 
 Same crash at stage 20 (0xC0000005, read of 0x15c at `Starfield.exe+0x17850f4`), with the spell and effect already copied
 from vanilla records. Stage 10 passed, **including our own value taking a number**: `wrote=50 read=50`, then `wrote=0 read=0`.
-**Verified.** The owner PC's reading of the crash dump (a disassembly reading, not a game test): at `Spell.Cast` the engine
+**Verified.** The owner PC's reading of the crash dump (an engine reading on the owner PC, not a game test): at `Spell.Cast` the engine
 starts our effect, asks its MGEF for its **actor value**, gets null, and reads that actor value's flags.
 
 * The effect's actor value is **DATA word 14** of the MGEF (Mutagen: `MagicEffect.SecondActorValue`). 321 of Starfield.esm's
@@ -33,7 +33,7 @@ starts our effect, asks its MGEF for its **actor value**, gets null, and reads t
   `check` now **fails the kit** when the MGEF's actor value is not our AVIF, when the association is set, or when a resist,
   skill or third actor value is named; a test reads word 14 out of the raw bytes and another corrupts it and expects `check`
   to refuse. Each of the two crashes would have been caught offline.
-* **Sign of the magnitude** (the same disassembly, untested in play): the engine negates an effect's magnitude when exactly
+* **Sign of the magnitude** (the same reading, untested in play): the engine negates an effect's magnitude when exactly
   one of two flags is set, the MGEF's `Detrimental` (0x4) and the actor value's "damage is positive". Our AVIF has only
   `DefaultToZero`, so this head **clears `Detrimental`** on the effect (both on the template copy, which otherwise keeps the
   template's flags, and on the no-template path): neither flag is set, the spell should give **+100** and RadAway **-200**.
@@ -84,7 +84,7 @@ This head: the effect and the spell are copied from **`DamageHealthSpell` and it
 effect's own duration flags are **kept** (the forced `NoDuration` / no `Recover` of 222e2a45 is gone, `check` compares every
 other flag with the template). RadAway's item template prefers a vanilla medicine whose one effect has duration 0. The script
 **clamps our value at 0** before the route (`clamped=true` in the route line), and the reader notes a value below zero or a
-clamp. Untested in play. The `Detrimental` clearing is the sign rule (owner PC's disassembly reading): `DamageHealthContact`
+clamp. Untested in play. The `Detrimental` clearing is the sign rule (owner PC's engine reading): `DamageHealthContact`
 presumably carries it (Health lost 40 with magnitude +40), so without clearing it ours would be negative.
 
 ### The one flag bit that differs from the template (9bc3ec25, owner PC's read-back; **superseded by the fifth session below: Detrimental is now kept**)
@@ -95,7 +95,7 @@ The difference is the bit `0x00040000` of word 26, the bit `0x4` of the upper ha
 enum), and it is the only flag the writer clears. The check prints the copy's flags as `Hostile, DispelWithKeywords, NoArea`,
 which are exactly `0x901` (`0x1 + 0x100 + 0x800`); with `Detrimental` the template reads `0x905`. **That the upper half of
 word 26 is the flags field is an inference** from these numbers matching, not a layout read from Starfield's format.
-Why it is cleared: the owner PC's reading of the engine (disassembly, not tested in play) negates an effect's magnitude when
+Why it is cleared: the owner PC's reading of the engine (not tested in play) negates an effect's magnitude when
 exactly one of the effect's `Detrimental` and the actor value's "damage is positive" is set. The vanilla spell lowers Health
 by its +40 magnitude, which fits `Detrimental` set on a value without the other flag; our value (`AVFL 00000400`) lacks
 the second, so with `Detrimental` kept the spell would give -100 and the value would stay at 0; cleared it should give +100.

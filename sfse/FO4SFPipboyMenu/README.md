@@ -89,12 +89,12 @@ image, and libxse's own lookup must return the same offset.
 | IMenu RTTI type descriptor | 844868 | libxse `RTTI_IMenu` | the three locators point at it |
 | IMenu constructor | 130615 | a public precedent | its first 0x200 bytes load the primary vtable |
 | IMenu scalar deleting destructor | 130616 | a public precedent | primary vtable slot 0x00 |
-| IMenu::LoadMovie | 130618 | a public precedent | slot 0x06, and equal to SFSE 0.2.21's own hook address `0x2551AB0` |
+| IMenu::LoadMovie | 130618 | a public precedent | slot 0x06, and equal to SFSE 0.2.21's own LoadMovie hook address (`sfse/Hooks_Scaleform.cpp`) |
 | IMenu::ProcessMessage | 130624 | a public precedent | slot 0x08 |
 | IMenu::IsMovieLoaded | 130619 | a public precedent | slot 0x0A |
 
-libxse's `VTABLE_IMenu` array is `{ 475519, 475517, 475515 }`, not in subobject order. Read on the PC from the
-1.16.244.0 executable (FAL-187, 10 Nov): 475519 at rva `0x4d7e938` has locator offset 0x50, 475517 at rva `0x4d7e950`
+libxse's `VTABLE_IMenu` array is `{ 475519, 475517, 475515 }`, not in subobject order. Checked on the PC at
+1.16.244.0 through each vtable's RTTI locator (FAL-187, 10 Nov): 475519's locator has offset 0x50, 475517's
 has 0x10. The first stage (a) run, with the two swapped, stopped at `refuse step=rtti vtable=BSInputEventUser ...
 offset=0x50 expected_offset=0x10` before any registration.
 
@@ -141,7 +141,7 @@ thirteen, and the three of the click's section below:
 | ControlMap.Singleton | 938003 | libxse | file + libxse; the object's RTTI before the first read |
 | Main, PlayerCharacter, ControlMap RTTI | 859948, 860819, 867481 | libxse | the type descriptor's name (`.?AV` or `.?AU` + `Main@@`, `PlayerCharacter@@`, `ControlMap@@`) |
 | GFx MovieImpl, GFx AS3 MovieRoot RTTI | 841612, 842209 | libxse | the type descriptor's name (`MovieImpl@GFx@Scaleform@@`, `MovieRoot@AS3@GFx@Scaleform@@`) |
-| GFx Value ObjectAddRef, ObjectRelease, GetMember, SetMember, Invoke | 169745, 169746, 169748, 169749, 169750 | libxse | each equal to SFSE 0.2.21's own 1.16.244 address (`sfse/ScaleformValue.h` at 48535cc: `0x3352400`, `0x33524A0`, `0x33528A0`, `0x3352C90`, `0x33530B0`) |
+| GFx Value ObjectAddRef, ObjectRelease, GetMember, SetMember, Invoke | 169745, 169746, 169748, 169749, 169750 | libxse | each equal to SFSE 0.2.21's own 1.16.244 address for the same function (`sfse/ScaleformValue.h` at 48535cc) |
 
 Before first use: `Main`, `PlayerCharacter` and `ControlMap` are their types by RTTI at offset 0 (`step=object`), and
 the pointer at movie + 0x18 is a `GFx::AS3::MovieRoot` by RTTI whose slots 0x2E (`CreateObject`), 0x30 (`CreateFunction`) and 0x32
@@ -228,10 +228,10 @@ Where each value comes from, and what is checked before it is used:
 | the `GetActorValue` slot | the player's `ActorValueOwner` vtable, slot 0x01 | the base's offset from `PlayerCharacter`'s RTTI class hierarchy; that subobject's vtable locator names `PlayerCharacter` at that offset; slot 0x00 is the adjustor thunk to the player's own slot 0x00 (its destructor). libxse declares a virtual destructor before `GetActorValue`, SFSE 0.2.21 none: the thunk decides. Otherwise `refuse step=page what=get_actor_value ...` and every actor value is `?` |
 | level | the player's base object (`OBJ_REFR::objectReference`), its `TESActorBaseData`, `ACTOR_BASE_DATA::level` | the base is a `TESNPC` by RTTI; the base class offset from its hierarchy, its subobject checked as above. That the player's level lives there is a **supported hypothesis** (it does in Skyrim and Fallout 4) |
 | cell, worldspace | `TESObjectREFR::parentCell`, then `TESObjectCELL::cellWorldspace`; each name through its `TESFullName` (the pool string at +0x08) | `TESObjectCELL` and `TESWorldSpace` by RTTI; `TESFullName`'s offset from the hierarchy, subobject checked. An exterior cell usually has no name: `NO NAME` and its form id, which changes as the player crosses cells |
-| game time | the `GameHour` and `GameDaysPassed` globals, each a float at one offset found in the game | looked up by form id, `Starfield.esm`'s `00000038` and `00000039` (docs/ai/test-queue.md; the PC confirmed them), accepted by their RTTI type `TESGlobal` (at `3eb30d71` an editor-ID check refused both). libxse's value offset +0x40 read `DAYS PASSED -3.5924` at `a156037c`, and the 4-byte slot at +0x28 (`TESForm::formID`, `38000000` and `39000000`) read as an hour and a day of about zero and passed at `6de5559a` (`TIME 00:00 DAY 1`). The game's own GetValue reads a float at **+0x48** (bytes `C4 C1 7A 10 40 48 C3`, `vmovss xmm0, [r8+0x48]`; the object is 0x50 bytes, form type 0x0A at +0x2E; FAL-384), so: +0x48 when the hour is in [0, 24), the days above 0 and below a million, and the hour within three game minutes of the days' fraction; else the first other 4-byte slot of +0x30 to +0x4C that passes; never +0x28. Until one is, `TIME ?` and `DAYS PASSED ?`; the 40 bytes (+0x28 to +0x4F) of both are logged once (`step=page_globals from=0x28 game_hour hex=... floats=... game_days_passed ...`), then `step=page_globals value_at=<offset>` |
+| game time | the `GameHour` and `GameDaysPassed` globals, each a float at one offset found in the game | looked up by form id, `Starfield.esm`'s `00000038` and `00000039` (docs/ai/test-queue.md; the PC confirmed them), accepted by their RTTI type `TESGlobal` (at `3eb30d71` an editor-ID check refused both). libxse's value offset +0x40 read `DAYS PASSED -3.5924` at `a156037c`, and the 4-byte slot at +0x28 (`TESForm::formID`, `38000000` and `39000000`) read as an hour and a day of about zero and passed at `6de5559a` (`TIME 00:00 DAY 1`). The game's own GetValue reads a float at **+0x48** (checked on the PC; the object is 0x50 bytes, form type 0x0A at +0x2E; FAL-384), so: +0x48 when the hour is in [0, 24), the days above 0 and below a million, and the hour within three game minutes of the days' fraction; else the first other 4-byte slot of +0x30 to +0x4C that passes; never +0x28. Until one is, `TIME ?` and `DAYS PASSED ?`; the 40 bytes (+0x28 to +0x4F) of both are logged once (`step=page_globals from=0x28 game_hour hex=... floats=... game_days_passed ...`), then `step=page_globals value_at=<offset>` |
 | editor IDs and names | the `BSStringPool` entry (libxse: an 0x18-byte header, then the characters; flag 0x02 at +0x14 points on at +0x08) | `step=page_strings self_test=ok`: our own menu name read back through the same reader first; if it does not read back, no name and no form list is read |
-| the form lookup | the engine's `TESForm::LookupByID` (libxse id 47401), the second call into the game | its address must equal SFSE 0.2.21's `GetFormByNumericID` `0x5DE3B0` (`sfse/GameForms.cpp`), else `refuse step=page_ids` and the plugin stays idle; libxse and SFSE both declare it `TESForm* (u32)`. Called on the main thread only, about 8,400 times once at the first open, never again |
-| the data handler's lists (diagnostic only) | `TESDataHandler::formArrays` at +0x70, 0x18 each (libxse and SFSE 0.2.21 agree), which read empty at `5a4e6016` (`refuse step=page_forms list=AVIF reason=array size=0`, PC run 11 Nov) | `TESDataHandler.Singleton` 937572 must equal SFSE's `0x5FD9B28`; the object is a `TESDataHandler` by RTTI. Only its memory is logged, once: `step=page_form_arrays avif=<3 qwords> glob=<3 qwords> nonzero_count=<n> <index>:<3 qwords>...`, so a later page can use the lists |
+| the form lookup | the engine's `TESForm::LookupByID` (libxse id 47401), the second call into the game | its address must equal SFSE 0.2.21's `GetFormByNumericID` (`sfse/GameForms.cpp`), else `refuse step=page_ids` and the plugin stays idle; libxse and SFSE both declare it `TESForm* (u32)`. Called on the main thread only, about 8,400 times once at the first open, never again |
+| the data handler's lists (diagnostic only) | `TESDataHandler::formArrays` at +0x70, 0x18 each (libxse and SFSE 0.2.21 agree), which read empty at `5a4e6016` (`refuse step=page_forms list=AVIF reason=array size=0`, PC run 11 Nov) | `TESDataHandler.Singleton` 937572 must equal SFSE 0.2.21's `TESDataHandler::GetSingleton` address (`sfse/GameData.h`); the object is a `TESDataHandler` by RTTI. Only its memory is logged, once: `step=page_form_arrays avif=<3 qwords> glob=<3 qwords> nonzero_count=<n> <index>:<3 qwords>...`, so a later page can use the lists |
 
 The page's checks never stop the plugin: a value that fails prints `?` and its reason is logged once, as
 `step=page_unknown what=<value> reason=...`. `step=page_forms lookup=by_form_id known=<name>:<id>:form=<0|1>:type=<rtti>:
@@ -661,7 +661,7 @@ loaded no page. `step=code_obj_shell` ends `late_calls=`.
 `CodeObjSpecial=fill` or `clear` (FAL-1025; with `CodeObjAt=` only, else `refuse step=ini code_obj_special=`; at load
 `step=code_obj_special_ini mode= list=`) makes `<CodeObjAt>.DataObj.SPECIALList` safe right before each
 `InvalidateData` the plugin calls: a `CodeObjCalls=`, `CodeObjLateCalls=` or `ShellKeys=` path ending in `.InvalidateData`, and
-`CodeObjPages=1`'s answer. Gemini's PC read of Fallout 4's movies (checked in the decompiled AS3): the shell's `DataObj`
+`CodeObjPages=1`'s answer. What Fallout 4's own Pip-Boy movies do (checked on the PC): the shell's `DataObj`
 starts that list as 7 empty objects, the STAT page's hidden SPECIAL tab takes it on every change event, and each entry's
 `SetEntryText` calls `value.toString()`, an AS3 TypeError (#1010) with no try/catch around the dispatch. Fallout 4's
 engine fills the list first; our stand-in does not. The list is emptied (`splice(0)`, else `length = 0`); `fill` then
@@ -817,7 +817,7 @@ a gamepad key, the Tab binding.
 
 ### Tab and Esc close the page (FAL-414)
 
-At stages (d) and (e) the menu copies the ten-slot BSInputEventUser vtable (subobject 0x10 of IMenu, RVA 0x4d7e950 in
+At stages (d) and (e) the menu copies the ten-slot BSInputEventUser vtable (subobject 0x10 of IMenu, Address Library id 475517 in
 1.16.244, checked by `CheckVtable`) and replaces [01] ShouldHandleEvent and [08] OnButtonEvent (both called with
 `this = menu + 0x10`). While the page is open, a keyboard button whose id is in `CancelCode1..4` or whose user event is
 `Cancel` is ours: [01] says so, [08] sets the event's `status = kStop` (the other menus' [01] refuses a stopped event)

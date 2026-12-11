@@ -18,7 +18,7 @@
 //   - the three IMenu vtables carry IMenu's RTTI (complete object locator: x64, subobject offsets 0, 0x10, 0x50, type
 //     ".?AVIMenu@@", the type descriptor libxse's RTTI id names);
 //   - the primary vtable's slots are the functions their ids name: 0x00 the scalar deleting destructor, 0x06
-//     LoadMovie (also SFSE 0.2.21's own hook address, 0x2551AB0), 0x08 ProcessMessage, 0x0A IsMovieLoaded; 0x03 and
+//     LoadMovie (also SFSE 0.2.21's own LoadMovie hook address), 0x08 ProcessMessage, 0x0A IsMovieLoaded; 0x03 and
 //     0x04 (GetName, GetRootPath) are the same pure-virtual stub;
 //   - the constructor's first 0x200 bytes load the primary vtable's address (lea r64, [rip+disp32]).
 // Any mismatch is one "refuse step=<step>" line and the plugin stays idle: no registration, no call into the game.
@@ -192,8 +192,8 @@ namespace
 	// read there on the PC at 1.16.244. The idles are named by editor id, never by form id: step 3a's playidle by form id
 	// showed nothing
 	constexpr std::uint32_t kLookupByEditorId = 47403;       // libxse 9d090c4 ID::TESForm::LookupByEditorID (not in kIds)
-	constexpr std::uint32_t kActorPlayIdleId = 102136;       // Papyrus Actor.PlayIdle internal helper (RVA 0x19BFFD0)
-	constexpr std::uint32_t kPlayIdleContextId = 35720;      // PlayIdle thread context getter (RVA 0x2B7DD0)
+	constexpr std::uint32_t kActorPlayIdleId = 102136;       // Papyrus Actor.PlayIdle internal helper
+	constexpr std::uint32_t kPlayIdleContextId = 35720;      // PlayIdle thread context getter
 	constexpr std::uint32_t kRegisterSinkId = 123821;        // libxse ID::BSTEventSource::RegisterSink
 	constexpr std::uint32_t kUnregisterSinkId = 123822;      // libxse ID::BSTEventSource::UnregisterSink
 	constexpr std::uint32_t kIdleExamineWatchFormId = 0x000C154F; // Starfield.esm IDLE IdleExamineWatch
@@ -276,7 +276,7 @@ namespace
 	constexpr std::size_t   kGlobalBytesAt = 0x28;           // the TESGlobal bytes logged: from the form id to the end of
 	constexpr std::size_t   kGlobalObjectBytes = 0x50;      //   the object (the game's own size for a GLOB, form type 0x0A at +0x2E)
 	constexpr std::size_t   kGlobalBytes = kGlobalObjectBytes - kGlobalBytesAt;
-	constexpr std::size_t   kGlobalValueAt = 0x48;           // the float the game's GetValue reads (vmovss xmm0, [r8+0x48]); libxse's
+	constexpr std::size_t   kGlobalValueAt = 0x48;           // the float the game's GetValue reads (FAL-384); libxse's
 	constexpr std::size_t   kGlobalSearchFrom = 0x30;        //   +0x40 read -3.5924 at a156037c, and the slot at +0x28 is the form id
 	constexpr float         kGlobalMinutes = 3.0f;           // GameHour and GameDaysPassed's fraction agree this close
 	constexpr float         kMaxDays = 1000000.0f;           // GameDaysPassed below this
@@ -1393,7 +1393,7 @@ namespace
 	}
 
 	// a plugin file's complete type: TESFile, or a type with TESFile as its base at +0. The data handler's file lists
-	// hold TESPackedFile objects (FAL-437: the PC read every loaded file's vtable at RVA 0x4b29b80, RTTI
+	// hold TESPackedFile objects (FAL-437: on the PC every loaded file's vtable has RTTI
 	// TESPackedFile, its bases itself and TESFile, both at +0), which a plain IsType(file, "TESFile@@") refuses
 	bool IsFileType(const ObjectType& a_type)
 	{
@@ -6223,8 +6223,8 @@ namespace
 		return (last == std::string::npos ? a_path : a_path.substr(last + 1)) == "InvalidateData";
 	}
 
-	// FAL-1025 (CodeObjSpecial=fill or clear, with CodeObjAt=): Gemini's PC read of Fallout 4's movies (REPORT 4 to 6),
-	// checked in the decompiled AS3: PipboyMenu's DataObj starts SPECIALList as 7 empty objects, the STAT page's hidden
+	// FAL-1025 (CodeObjSpecial=fill or clear, with CodeObjAt=): what Fallout 4's own movies do (checked on the PC):
+	// PipboyMenu's DataObj starts SPECIALList as 7 empty objects, the STAT page's hidden
 	// SPECIAL tab takes that list on each change event InvalidateData dispatches, and SPECIALListEntry.SetEntryText calls
 	// value.toString() on each entry: an AS3 TypeError (#1010) inside the dispatch, which has no try/catch. Fallout 4's
 	// engine fills the list first (PopulatePipboyInfoObj); our stand-in only logs. So right before each InvalidateData the

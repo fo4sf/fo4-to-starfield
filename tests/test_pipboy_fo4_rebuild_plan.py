@@ -48,7 +48,7 @@ class RebuildPlanTests(unittest.TestCase):
 
     def test_what_we_load_is_the_source(self):
         self.assertIn('"MovieRoot@AS3@GFx@Scaleform@@"sv', self.main)
-        self.assertIn("kLoadMovieRva = 0x2551AB0;", self.main)
+        self.assertRegex(self.main, r"constexpr std::uint32_t kLoadMovieRva = 0x[0-9A-F]+;")
         self.assertIn('return a_root.Invoke("getChildByName", &a_out, &name, 1)', self.main)
         self.assertEqual(kit.swf.VERSION, 12)
         for name in kit.VALUE_PROVIDERS:

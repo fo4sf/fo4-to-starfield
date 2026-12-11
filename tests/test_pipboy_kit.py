@@ -607,7 +607,7 @@ class KitPluginTests(unittest.TestCase):
         self.assertIn("return ActorValueText(a_spec, KitActorValue(id));", function(self.main, "std::string KitValueRead("))
 
     def test_a_packed_file_is_a_file(self):
-        """FAL-437: the game's file lists hold TESPackedFile (vtable RVA 0x4b29b80; RTTI bases TESPackedFile and TESFile,
+        """FAL-437: the game's file lists hold TESPackedFile (RTTI bases TESPackedFile and TESFile,
         both at +0), so `IsType(file, "TESFile@@")` refused every file and b385808d logged `found=no
         reason=file_not_loaded`. IsFileType accepts TESFile, or a type with TESFile as its base at +0 (BaseOffset); a file
         skipped for its type is counted and logged once. Checked as text, and by a Python model of IsFileType."""
