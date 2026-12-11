@@ -68,7 +68,7 @@
       "reads_address_library": true,
       "needs_address_library": true,
       "refuse_steps": ["address_library", "arm_holder", "arm_id", "arm_idle", "channel", "channel_ids", "close",
-                       "create", "ctor", "id", "image", "ini", "key_thread", "listen", "object", "page", "page_ids", "pages", "register", "rtti", "slots",
+                       "create", "ctor", "id", "image", "ini", "key_thread", "listen", "object", "page", "pages", "register", "rtti", "slots",
                        "toggle", "version", "world", "world_key_thread", "world_toggle"]
     },
     "FO4SFCombat.dll": {
@@ -103,7 +103,6 @@
     "listen": "SFSE did not give the dll the interface it needs.",
     "object": "A game object the dll reads is not where or what it expects.",
     "page": "The string reader's self-test or the player's actor-value slot did not match what the dll expects; those reads show ? and the dll keeps running. (A form-list refusal is step object.)",
-    "page_ids": "An id a page needs failed its check against the game.",
     "pages": "The page kit's own check failed, so the kit stays off.",
     "register": "The game would not register our menu.",
     "rtti": "A game type the dll checks by name is not the one it expects.",

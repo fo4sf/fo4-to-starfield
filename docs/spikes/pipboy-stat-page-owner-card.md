@@ -47,7 +47,7 @@ Your own log card goes beside this one. This part only names what this head need
    bin file if it was not there before), and compare the receipts.
 
 **What the log must show** (`sfse/FO4SFPipboyMenu/README.md`, "PASS at (d)"): `step=ready stage=d` after
-`step=page_ids data_handler=sfse_equal lookup_by_id=sfse_equal`; at the first open `step=page_strings self_test=ok`,
+`step=channel_ids rtti_names=ok`; at the first open `step=page_strings self_test=ok`,
 `step=page_actor_values ... get_actor_value_slot=0x01`, `step=page_form_arrays`, `step=page_forms` with `known=`, and
 `step=page_globals from=0x28 ...` then `step=page_globals value_at=...`; two
 `step=listen name=... added=1`; `step=page ... fields=8/8 set=8 match=8` lines whose `text=` changes; `step=click

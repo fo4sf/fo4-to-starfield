@@ -37,7 +37,7 @@
 // state and the input holders (the UI menu stack and ControlMap's active input contexts) are logged at show, while
 // open, at hide, on the main thread after each toggle, and on a second key. FlagSets cycles the menu flags per open.
 // Checked first, at stage c only: 13 more ids (singletons of Main, the player and ControlMap; five RTTI type
-// descriptors, by name; five Scaleform Value functions, each equal to SFSE 0.2.21's own address for 1.16.244), then,
+// descriptors, by name; five Scaleform Value functions, from the Address Library like every other id), then,
 // before first use, the type of every object: Main, the player, ControlMap, the movie (GFx::MovieImpl) and its root
 // (GFx::AS3::MovieRoot), whose two slots we call (0x30 CreateFunction, 0x32 GetVariable; libxse and SFSE agree on
 // both) must be inside the image. Reads of engine objects whose layout only libxse states (input contexts, the pause
@@ -139,8 +139,6 @@ namespace
 
 	constexpr auto          kMenuName = "FO4SF_PipboyMenu";
 	constexpr REL::Version  kRuntime{ 1, 16, 244, 0 };
-	constexpr std::uint32_t kLoadMovieRva = 0x2551AB0;       // SFSE 0.2.21 sfse/Hooks_Scaleform.cpp: IMenu_LoadMovie
-	constexpr std::uint32_t kPrecedentCtorRva = 0x25516B0;   // a public precedent's base IMenu constructor (logged only)
 	constexpr std::size_t   kMenuBytes = 0x400;              // IMenu is 0x138; the engine's own menus are larger
 	constexpr std::size_t   kSlots = 0x20;                   // primary vtable entries copied (IMenu declares 0x00-0x1A)
 	constexpr std::size_t   kCtorScan = 0x200;
@@ -257,8 +255,6 @@ namespace
 	constexpr std::uint32_t kQuickLoadKey = 0x78;            //   polls, so a press with the screen closed reaches the game too
 
 	// stage d (the STAT page)
-	constexpr std::uint32_t kDataHandlerRva = 0x5FD9B28;     // SFSE 0.2.21 sfse/GameData.h: TESDataHandler::GetSingleton
-	constexpr std::uint32_t kLookupByIdRva = 0x5DE3B0;       // SFSE 0.2.21 sfse/GameForms.cpp: TESForm::GetFormByNumericID
 	constexpr std::uint32_t kCoreFormIds = 0x1000;           // Starfield.esm form ids searched for the actor values
 	constexpr std::uint32_t kRadsLocalId = 0x800;            // FO4SF_Rads in FO4SFRadsProbe.esm (dotnet/RadsProbe AvifId)
 	constexpr std::uint32_t kGameHourId = 0x38;              // Starfield.esm GLOB GameHour (docs/ai/test-queue.md)
@@ -460,21 +456,19 @@ namespace
 		{ "ControlMap.RTTI", 867481, "libxse RTTI_ControlMap, checked by name" },
 		{ "GFx.MovieImpl.RTTI", 841612, "libxse RTTI_Scaleform__GFx__MovieImpl, checked by name" },
 		{ "GFx.AS3.MovieRoot.RTTI", 842209, "libxse RTTI_Scaleform__GFx__AS3__MovieRoot, checked by name" },
-		{ "GFx.Value.ObjectAddRef", 169745, "libxse, equal to SFSE's" },
-		{ "GFx.Value.ObjectRelease", 169746, "libxse, equal to SFSE's" },
-		{ "GFx.Value.GetMember", 169748, "libxse, equal to SFSE's" },
-		{ "GFx.Value.SetMember", 169749, "libxse, equal to SFSE's" },
-		{ "GFx.Value.Invoke", 169750, "libxse, equal to SFSE's" },
+		{ "GFx.Value.ObjectAddRef", 169745, "libxse" },
+		{ "GFx.Value.ObjectRelease", 169746, "libxse" },
+		{ "GFx.Value.GetMember", 169748, "libxse" },
+		{ "GFx.Value.SetMember", 169749, "libxse" },
+		{ "GFx.Value.Invoke", 169750, "libxse" },
 		{ "GameVM.Singleton", 937585, "libxse, as FOCCPing" },
 		{ "GameVM.RTTI", 865426, "libxse RTTI_GameVM, checked by name" },
 		{ "BSScript.Internal.VirtualMachine.RTTI", 870795, "libxse RTTI_BSScript__Internal__VirtualMachine, checked by name" },
-		{ "TESDataHandler.Singleton", 937572, "libxse, equal to SFSE's" },
-		{ "TESForm.LookupByID", 47401, "libxse, equal to SFSE's" },
+		{ "TESDataHandler.Singleton", 937572, "libxse" },
+		{ "TESForm.LookupByID", 47401, "libxse" },
 	} };
 
-	// stage c: each RTTI id's type name after its ".?AV" (class) or ".?AU" (struct) prefix, and SFSE 0.2.21's own
-	// 1.16.244 address of each Value function (sfse/ScaleformValue.h at 48535cc, ObjectInterface); the Address Library
-	// offset must equal it
+	// stage c: each RTTI id's type name after its ".?AV" (class) or ".?AU" (struct) prefix
 	constexpr std::array<std::pair<std::size_t, std::string_view>, 7> kRttiNames{ {
 		{ kMainRtti, "Main@@"sv },
 		{ kPlayerRtti, "PlayerCharacter@@"sv },
@@ -483,13 +477,6 @@ namespace
 		{ kMovieRootRtti, "MovieRoot@AS3@GFx@Scaleform@@"sv },
 		{ kGameVmRtti, "GameVM@@"sv },
 		{ kVmRtti, "VirtualMachine@Internal@BSScript@@"sv },
-	} };
-	constexpr std::array<std::pair<std::size_t, std::uint32_t>, 5> kSfseRvas{ {
-		{ kValueAddRef, 0x3352400 },
-		{ kValueRelease, 0x33524A0 },
-		{ kValueGetMember, 0x33528A0 },
-		{ kValueSetMember, 0x3352C90 },
-		{ kValueInvoke, 0x33530B0 },
 	} };
 
 	using Ctor_t = void* (*)(void*);
@@ -1467,7 +1454,7 @@ namespace
 		std::uintptr_t*  form;
 	};
 
-	// the data handler (its id is SFSE's own address, CheckPageIds), a TESDataHandler by its RTTI; only its form-list
+	// the data handler (its id from the Address Library), a TESDataHandler by its RTTI; only its form-list
 	// memory is logged
 	std::uintptr_t DataHandler()
 	{
@@ -1514,7 +1501,7 @@ namespace
 	using LookupById_t = void* (*)(std::uint32_t);
 
 	// a form by its form id, through the engine's own lookup (libxse TESForm::LookupByID and SFSE 0.2.21
-	// GetFormByNumericID: the same address, CheckPageIds, and the same TESForm* (u32) declaration); main thread only
+	// GetFormByNumericID: the same TESForm* (u32) declaration; its id from the Address Library); main thread only
 	std::uintptr_t FormById(std::uint32_t a_formId)
 	{
 		return reinterpret_cast<std::uintptr_t>(reinterpret_cast<LookupById_t>(Address(kLookupById))(a_formId));
@@ -9212,9 +9199,6 @@ namespace
 			!want(0x08, kProcessMessage, "ProcessMessage") || !want(0x0A, kIsMovieLoaded, "IsMovieLoaded")) {
 			return false;
 		}
-		if (g_rva[kLoadMovie] != kLoadMovieRva) {
-			return Refuse("slots", std::format("what=LoadMovie rva={} sfse_hook_rva={}", Hex(g_rva[kLoadMovie]), Hex(kLoadMovieRva)));
-		}
 		if (slot[0x03] != slot[0x04]) {
 			return Refuse("slots", "what=GetName_GetRootPath reason=not_one_pure_virtual_stub");
 		}
@@ -9240,8 +9224,7 @@ namespace
 				std::int32_t disp;
 				std::memcpy(&disp, code + i + 3, sizeof disp);
 				if (ctor + i + 7 + static_cast<std::intptr_t>(disp) == Address(kVtblPrimary)) {
-					REX::INFO("step=ctor rva={} vtable_ref_at={} precedent_offset={}", Hex(g_rva[kCtor]), Hex(i),
-						g_rva[kCtor] == kPrecedentCtorRva ? "match" : "differs");
+					REX::INFO("step=ctor rva={} vtable_ref_at={}", Hex(g_rva[kCtor]), Hex(i));
 					return true;
 				}
 			}
@@ -9249,14 +9232,9 @@ namespace
 		return Refuse("ctor", std::format("rva={} reason=no_primary_vtable_reference first={}", Hex(g_rva[kCtor]), Hex(kCtorScan)));
 	}
 
-	// stage c: each Value function's offset is SFSE 0.2.21's own address for it, and each RTTI id names its type
+	// stage c: each RTTI id names its type (the ids themselves come from the Address Library only)
 	bool CheckChannelIds()
 	{
-		for (const auto& [id, rva] : kSfseRvas) {
-			if (g_rva[id] != rva) {
-				return Refuse("channel_ids", std::format("name={} rva={} sfse_rva={}", kIds[id].name, Hex(g_rva[id]), Hex(rva)));
-			}
-		}
 		for (const auto& [id, tail] : kRttiNames) {
 			const auto name = TypeNameAt(Address(id));
 			if (!NameIs(name, tail)) {
@@ -9264,19 +9242,7 @@ namespace
 					name.empty() ? "unreadable" : name, tail));
 			}
 		}
-		REX::INFO("step=channel_ids value_functions=sfse_equal rtti_names=ok");
-		return true;
-	}
-
-	// stage d: the data handler's id and the form lookup's id are SFSE 0.2.21's own addresses for them
-	bool CheckPageIds()
-	{
-		for (const auto& [id, rva] : { std::pair{ kDataHandlerSingleton, kDataHandlerRva }, std::pair{ kLookupById, kLookupByIdRva } }) {
-			if (g_rva[id] != rva) {
-				return Refuse("page_ids", std::format("name={} rva={} sfse_rva={}", kIds[id].name, Hex(g_rva[id]), Hex(rva)));
-			}
-		}
-		REX::INFO("step=page_ids data_handler=sfse_equal lookup_by_id=sfse_equal");
+		REX::INFO("step=channel_ids rtti_names=ok");
 		return true;
 	}
 
@@ -9285,7 +9251,7 @@ namespace
 		if (!CheckImage() || !ReadAddressLibrary(a_dir / "versionlib-1-16-244-0.bin") ||
 			!CheckVtable(kVtblPrimary, 0x00, "primary") || !CheckVtable(kVtblInput, 0x10, "BSInputEventUser") ||
 			!CheckVtable(kVtblSink, 0x50, "BSTEventSink") || !CheckSlots() || !CheckCtor() ||
-			(ChannelIdsNeeded() && !CheckChannelIds()) || (g_stage >= 4 && !CheckPageIds())) {
+			(ChannelIdsNeeded() && !CheckChannelIds())) {
 			return false;
 		}
 		const auto* engine = reinterpret_cast<const std::uintptr_t*>(Address(kVtblPrimary));
@@ -10384,18 +10350,17 @@ namespace
 			const char*    name;
 			std::uint32_t  id;
 			std::uint32_t* out;
-			std::uint32_t  expectedRva;
 			const char*    rttiTail;
 		};
 		const std::array<ShellIdSpec, 8> specs{ {
-			{ "TESDataHandler.Singleton", 937572, &g_rva[kDataHandlerSingleton], kDataHandlerRva, nullptr },
-			{ "TESForm.LookupByID", 47401, &g_rva[kLookupById], kLookupByIdRva, nullptr },
-			{ "TESForm.LookupByEditorID", kLookupByEditorId, &g_shellLookupEditorIdRva, 0, nullptr },
-			{ "ActorEquipManager.Singleton", kEquipManagerSingletonId, &g_equipMgrSingletonRva, 0, nullptr },
-			{ "ActorEquipManager.RTTI", kEquipManagerRttiId, &g_equipMgrRttiRva, 0, "ActorEquipManager@@" },
-			{ "ActorEquipManager.EquipObject", kEquipObjectId, &g_equipObjectRva, 0, nullptr },
-			{ "BGSObjectInstance.ctor", kObjectInstanceCtorId, &g_objInstanceCtorRva, 0, nullptr },
-			{ "AlchemyItem.RTTI", kAlchemyItemRttiId, &g_alchemyRttiRva, 0, "AlchemyItem@@" },
+			{ "TESDataHandler.Singleton", 937572, &g_rva[kDataHandlerSingleton], nullptr },
+			{ "TESForm.LookupByID", 47401, &g_rva[kLookupById], nullptr },
+			{ "TESForm.LookupByEditorID", kLookupByEditorId, &g_shellLookupEditorIdRva, nullptr },
+			{ "ActorEquipManager.Singleton", kEquipManagerSingletonId, &g_equipMgrSingletonRva, nullptr },
+			{ "ActorEquipManager.RTTI", kEquipManagerRttiId, &g_equipMgrRttiRva, "ActorEquipManager@@" },
+			{ "ActorEquipManager.EquipObject", kEquipObjectId, &g_equipObjectRva, nullptr },
+			{ "BGSObjectInstance.ctor", kObjectInstanceCtorId, &g_objInstanceCtorRva, nullptr },
+			{ "AlchemyItem.RTTI", kAlchemyItemRttiId, &g_alchemyRttiRva, "AlchemyItem@@" },
 		} };
 		for (const auto& s : specs) {
 			if (s.id >= count) {
@@ -10412,9 +10377,6 @@ namespace
 			if (viaLibrary != offset) {
 				return Refuse("id", std::format("name={} id={} reason=library_mismatch file={} libxse={}", s.name, s.id,
 					Hex(offset), Hex(viaLibrary)));
-			}
-			if (s.expectedRva && offset != s.expectedRva) {
-				return Refuse("page_ids", std::format("name={} rva={} sfse_rva={}", s.name, Hex(offset), Hex(s.expectedRva)));
 			}
 			if (s.rttiTail) {
 				const auto seen = TypeNameAt(g_base + offset);
