@@ -996,7 +996,7 @@ stage 200. On screen: no Starfield intro at all (no mine, no Lin), and the loadi
 ## 13a. The v11 boot crash (29 to 31 Oct 2026): a doc comment over 4 KB
 
 **What happened (Install's reads of the PC, through the coordinator, 31 Oct):** with newgame_v11 installed
-(FO4SFNewGame.esm 418C491C), every launch died 22 to 36 s in with an access violation at Starfield.exe+0x28281B5
+(FO4SFNewGame.esm 418C491C), every launch died 22 to 36 s in with an access violation at Starfield.exe crash site NG1
 (1.16.244.0) reading 0xFFFFFFFFFFFFFFFF: one on 29 Oct, five on 31 Oct (12:42 to 12:48 PC time). fo4sf_newgame.0.log
 and every other user log stayed untouched, and Papyrus.0.log to .3.log hold only vanilla bind errors, the last about 2 s
 before the exit. FO4SFBorder's log has its `load` line but no `post_data_load` line for each of the four SFSE launches

@@ -56,9 +56,9 @@ namespace
 	constexpr std::size_t   kFileRecordFlagsAt = 0x1B8;        // TESFile::recordFlags (0x200 ESL small, 0x400 ESH medium)
 	constexpr std::size_t   kDefaultFileIndexAt = 0x218;
 	constexpr std::size_t   kMaxFiles = 4096;
-	constexpr std::size_t   kDefaultExtraListAt = 0xC8;        // TESObjectREFR::extraList (verified in SetMarkerDiscovered)
-	constexpr std::size_t   kDefaultMarkerFlagsAt = 0x18;      // ExtraMapMarker flags dword (or [rax+0x18], 0x20)
-	constexpr std::uint32_t kDefaultMarkerDiscMask = 0x20;     // kDiscovered bit set by SetMarkerDiscovered (rva 0x2080440)
+	constexpr std::size_t   kDefaultExtraListAt = 0xC8;        // TESObjectREFR::extraList (checked on the PC)
+	constexpr std::size_t   kDefaultMarkerFlagsAt = 0x18;      // ExtraMapMarker flags dword
+	constexpr std::uint32_t kDefaultMarkerDiscMask = 0x20;     // kDiscovered bit set by SetMarkerDiscovered (REL::ID 118457)
 
 	constexpr std::uint32_t kDefaultGameHourId = 0x38;
 	constexpr std::uint32_t kDefaultGameDaysPassedId = 0x39;
@@ -505,7 +505,7 @@ namespace
 		return a_type.offset == 0 && (NameIs(a_type.name, "TESFile@@") || BaseOffset(a_type, "TESFile@@") == 0u);
 	}
 
-	// REL::ID 44761 (RVA 0x50A840) dereferences [ExtraMapMarker + 0x18] and returns MAP_MARKER_DATA*, whose vtable at +0
+	// REL::ID 44761 returns the MAP_MARKER_DATA* held at ExtraMapMarker + 0x18, whose vtable at +0
 	// is TESFullName@@ (checked via kTesFullNameRtti 843072); also accept ExtraMapMarker@@ if an INI override points at BSExtraData
 	bool IsMapMarkerDataType(std::uintptr_t a_object)
 	{

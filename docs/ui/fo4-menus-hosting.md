@@ -6,14 +6,14 @@ Owner decision note (design comparison only; nothing built in this step, zero ga
 
 Each movie below was inspected via `scripts/ui/swf_names.py` for its ActionScript 3 document class, `BGSCodeObj` slot, outbound native calls, and matching Starfield 1.16.244.0 registered menu name:
 
-| Fallout 4 Movie | Size (B) | Document Class (`extends Shared.IMenu`) | `BGSCodeObj` Outbound Calls | Engine -> Movie Inputs | Starfield Registered Menu (`.rdata` RVA) |
+| Fallout 4 Movie | Size (B) | Document Class (`extends Shared.IMenu`) | `BGSCodeObj` Outbound Calls | Engine -> Movie Inputs | Starfield Registered Menu |
 |---|---:|---|---|---|---|
-| `SleepWaitMenu.swf` | `15,774` | `SleepWaitMenu` | `Accept(hours)`, `Cancel()` | Current hour string, sit vs. bed prompt mode, `ProcessUserEvent` | `SleepWaitMenu` (`0x4D7E0E0`) |
-| `SitWaitMenu.swf` | `13,217` | `SitWaitMenu` | `StartWaiting()`, `Cancel()` | Furniture sit state, wait prompt visibility | `SitWaitMenu` (`0x4D7E0C0`) |
-| `FavoritesMenu.swf` | `28,227` | `FavoritesMenu` (`FavoritesCross`, `FavoritesEntry`) | `useQuickkey(slot)`, `closeMenu()` | 12-slot directional cross array (name, icon, count, ammo) | `FavoritesMenu` (`0x4D08C88`) |
-| `Book.swf` | `17,147` | `BookMenu` (`RefText`) | None directly from AS3 (engine drives page turn & close) | Paginated plain text, page turn / cancel events | `BookMenu` (`0x4D7DF10`) |
-| `MessageBoxMenu.swf` | `20,163` | `MessageBoxMenu` (`MessageBoxButtonList`) | `onButtonPress(index)`, `PlayFocusSound()` (via `BGSExternalInterface.call`) | Body text, button label array, modal input lock | `MessageBoxMenu` (`0x4D7E028`) |
-| `ContainerMenu.swf` / `BarterMenu.swf` | `> 60,000` | Dual-pane item transfer & caps settlement | Full item-card, category filter, stack count slider, 3D preview, caps balance | Both player & target inventories, encumbrance, vendor caps | `ContainerMenu` (`0x4D7DD58`), `BarterMenu` (`0x4D7DCF8`) |
+| `SleepWaitMenu.swf` | `15,774` | `SleepWaitMenu` | `Accept(hours)`, `Cancel()` | Current hour string, sit vs. bed prompt mode, `ProcessUserEvent` | `SleepWaitMenu` |
+| `SitWaitMenu.swf` | `13,217` | `SitWaitMenu` | `StartWaiting()`, `Cancel()` | Furniture sit state, wait prompt visibility | `SitWaitMenu` |
+| `FavoritesMenu.swf` | `28,227` | `FavoritesMenu` (`FavoritesCross`, `FavoritesEntry`) | `useQuickkey(slot)`, `closeMenu()` | 12-slot directional cross array (name, icon, count, ammo) | `FavoritesMenu` |
+| `Book.swf` | `17,147` | `BookMenu` (`RefText`) | None directly from AS3 (engine drives page turn & close) | Paginated plain text, page turn / cancel events | `BookMenu` |
+| `MessageBoxMenu.swf` | `20,163` | `MessageBoxMenu` (`MessageBoxButtonList`) | `onButtonPress(index)`, `PlayFocusSound()` (via `BGSExternalInterface.call`) | Body text, button label array, modal input lock | `MessageBoxMenu` |
+| `ContainerMenu.swf` / `BarterMenu.swf` | `> 60,000` | Dual-pane item transfer & caps settlement | Full item-card, category filter, stack count slider, 3D preview, caps balance | Both player & target inventories, encumbrance, vendor caps | `ContainerMenu`, `BarterMenu` |
 
 ## 2. Three Architectural Options for the Owner
 
