@@ -693,6 +693,11 @@ def main(argv=None):
             cell = json.load(f)
         if hasattr(src, "register_mesh_fallbacks"):
             src.register_mesh_fallbacks(scol_fallbacks(cell))
+            esm_paths = pipeline.discover_esm_paths(a.fo4_data, a.extra_data, dlc_plugins=dlc_plugins)
+            if esm_paths and hasattr(src, "has_mesh"):
+                src.register_mesh_fallbacks(
+                    pipeline.scol_clone_fallbacks(cell.get("refs") or [], esm_paths, has_mesh_fn=src.has_mesh)
+                )
         names = cell_candidates(cell, set(a.types.split(",")))
         load_models = teleport_models(cell)
         static_models = static_body_models(cell)

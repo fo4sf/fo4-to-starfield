@@ -830,6 +830,59 @@ class StartPathInteriorsTests(unittest.TestCase):
                 1,
             )
 
+    def test_fo4_loot_shared_placed_item_keeps_consistent_metadata_with_names_map(self):
+        """Regression test: when --fo4-loot and --names are both active and a container loot item shares an EditorID
+        with a placed world item in `items`, `loot_items` MUST reuse the placed item's `(name, value, weight)` so
+        PluginSpike's Promotions.Base signature check does not fail on name drift (e.g. 'Item01' vs 'Item')."""
+        with tempfile.TemporaryDirectory() as tmp:
+            fo4_esm = Path(tmp) / "Fallout4.esm"
+            _write_synthetic_fallout4_esm(fo4_esm)
+            idx = fo4loot.Fo4LootIndex.from_plugins([str(fo4_esm)])
+            cell_json = Path(tmp) / "SharedItemCell.json"
+            cell_json.write_text(
+                json.dumps({
+                    "cell": "SharedItemCell",
+                    "refs": [
+                        {
+                            "formkey": "001001:Fallout4.esm",
+                            "type": "Container",
+                            "base_formkey": "070001:Fallout4.esm",
+                            "base_editor_id": "ContMuseumDesk",
+                            "model": "SetDressing\\Desk01.nif",
+                            "pos": [0.0, 0.0, 0.0], "rot": [0.0, 0.0, 0.0], "scale": 1.0, "disabled": 0,
+                        },
+                        {
+                            "formkey": "001099:Fallout4.esm",
+                            "type": "MiscItem",
+                            "base_formkey": "050001:Fallout4.esm",
+                            "base_editor_id": "JunkDeskFan01",
+                            "model": "Props\\DeskFan01.nif",
+                            "pos": [10.0, 0.0, 0.0], "rot": [0.0, 0.0, 0.0], "scale": 1.0, "disabled": 0,
+                        },
+                    ],
+                }),
+                encoding="utf-8",
+            )
+            refs, placed = port_promote.cell_refs([str(cell_json)])
+            doc = port_promote.promote(
+                refs,
+                placed,
+                containers_table={"default": {"name": None, "items": [{"form": "Starfield.esm:00000F", "count": 5}]}, "by_editor_id": {}},
+                items_table={"default": {"name": None, "value": 5, "weight": 0.5}, "by_editor_id": {"JunkDeskFan01": {"name": "Desk Fan01", "value": 5, "weight": 0.5}}},
+                names={"050001:Fallout4.esm": "Desk Fan"},
+                fo4_loot=True,
+                loot_index=idx,
+                manifest_models={
+                    "meshes/props/deskfan01.nif": "fo4port\\props\\deskfan01.nif",
+                    "meshes/props/stimpak01.nif": "fo4port\\props\\stimpak01.nif",
+                },
+            )
+            placed_fan = next(e for e in doc["items"] if e["src"] == "001099:Fallout4.esm")
+            loot_fan = next(e for e in doc["loot_items"] if e["edid"] == placed_fan["edid"])
+            self.assertEqual(loot_fan["name"], placed_fan["name"])
+            self.assertEqual(loot_fan["value"], placed_fan["value"])
+            self.assertEqual(loot_fan["weight"], placed_fan["weight"])
+
 
 if __name__ == "__main__":
     unittest.main()

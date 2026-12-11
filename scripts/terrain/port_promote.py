@@ -284,11 +284,18 @@ def promote(refs, placed, containers_table, items_table, names=None, starfield_e
             for r in refs if r.get("formkey")
         }
         names_map = names or {}
+        placed_items_by_edid = {
+            e["edid"]: (e["name"], int(e["value"]), float(e["weight"]))
+            for e in out["items"]
+        }
 
         def _item_edid(norm_fk: str) -> str:
             return port_edid("misc", norm_fk, norm_fk, prefix=prefix)
 
         def _item_meta(norm_fk: str, meta: dict):
+            edid = _item_edid(norm_fk)
+            if edid in placed_items_by_edid:
+                return placed_items_by_edid[edid]
             raw_edid = str(meta.get("edid") or norm_fk.split(":", 1)[0])
             tbl_entry, _ = make_cluster.table_entry(items_table or {}, raw_edid)
             tbl_entry = tbl_entry or {}

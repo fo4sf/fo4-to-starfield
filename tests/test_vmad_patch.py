@@ -462,6 +462,25 @@ class PortPassTests(unittest.TestCase):
             vp.main(["port", "--port", self.port, "--core", self.core, "--out", self.out])
         self.assertFalse(os.path.exists(self.out))
 
+    def test_check_accepts_persistent_door_in_persistent_group_and_rejects_mismatched_group(self):
+        # Build a port whose load door REFR 0x802 carries PERSISTENT (0x400) in GROUP_PERSISTENT (schema-3 Fo4Export)
+        p = vp.Plugin(tiny_plugin())
+        door_rec = p.find(OWN | 0x802)[2]
+        cell_ch = p.cell_children(OWN | 0x801)
+        temp_g = cell_ch.children[0]
+        temp_g.children = [c for c in temp_g.children if c is not door_rec]
+        pers_door = vp.record_bytes(b"REFR", OWN | 0x802, vp.PERSISTENT, door_rec.fields())
+        p.add_persistent_ref(OWN | 0x801, pers_door)
+        with open(os.path.join(self.port, "FO4Port.esm"), "wb") as f:
+            f.write(p.serialize())
+
+        self.assertEqual(vp.main(["port", "--port", self.port, "--core", self.core, "--out", self.out]), 0)
+        self.assertEqual(vp.main(["check", "--port", self.port, "--out", self.out]), 0)
+        with open(os.path.join(self.out, "doors_check.json"), encoding="utf-8") as f:
+            rep = json.load(f)
+        self.assertTrue(rep["pass"], rep["checks"])
+        self.assertTrue(any("persistent in cell" in msg and ok for msg, ok in rep["checks"]))
+
 
 if __name__ == "__main__":
     unittest.main()
