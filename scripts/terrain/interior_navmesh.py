@@ -370,9 +370,13 @@ def convert_cell_fo4_navms(
         for i, item in enumerate(matched_doors):
             sf_doors[i] = item
 
-        sf_wps = fo4.waypoints.copy()
-        if len(sf_wps):
-            sf_wps["pos"] = (sf_wps["pos"].astype(np.float64) / UNITS_PER_METRE).astype(np.float32)
+        if len(fo4.waypoints):
+            valid_wp = (fo4.waypoints["tri"] >= 0) & (fo4.waypoints["tri"] < nt)
+            sf_wps = fo4.waypoints[valid_wp].copy()
+            if len(sf_wps):
+                sf_wps["pos"] = (sf_wps["pos"].astype(np.float64) / UNITS_PER_METRE).astype(np.float32)
+        else:
+            sf_wps = np.zeros(0, navm.WAYPOINT_DTYPE)
 
         div, gsize, gmin, gmax, glists = navm.build_grid(sf_verts, sf_tris)
         sf_nvnm = navm.Nvnm(

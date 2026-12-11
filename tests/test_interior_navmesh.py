@@ -30,6 +30,7 @@ def _pack_fo4_nvnm(
     tris: list[tuple[tuple[int, int, int], tuple[int, int, int], float, int]],
     links: list[tuple[int, int, int, int]] = (),
     doors: list[tuple[int, int, int]] = (),
+    waypoints: list[tuple[float, float, float, int, int]] = (),
 ) -> bytes:
     """Build a synthetic Fallout 4 v15 interior NVNM subrecord payload."""
     parts = [struct.pack("<II", navm.FO4_VERSION, navm.MAGIC)]
@@ -48,7 +49,9 @@ def _pack_fo4_nvnm(
         parts.append(struct.pack("<hII", tri, extra, door_fid))
     parts.append(struct.pack("<I", 0))  # cover_tris
     parts.append(struct.pack("<I", 0))  # cover_map
-    parts.append(struct.pack("<I", 0))  # waypoints
+    parts.append(struct.pack("<I", len(waypoints)))
+    for wx, wy, wz, wtri, wextra in waypoints:
+        parts.append(struct.pack("<3fhI", wx, wy, wz, wtri, wextra))
     # Minimal 1x1 grid covering all triangles
     xs = [v[0] for v in verts_fo4]
     ys = [v[1] for v in verts_fo4]
@@ -79,6 +82,7 @@ def _build_synthetic_fo4_esm(path: str) -> None:
         ],
         links=[],
         doors=[(0, 0, 0x001020), (1, 0, 0x001021)],
+        waypoints=[(70.0, 70.0, 0.0, 0, 0), (70.0, 70.0, 0.0, 99, 0)],  # tri 99 out of range must be filtered
     )
     cell_a = rec(b"CELL", 0x001000, [(b"EDID", b"TestCellA\0"), (b"DATA", struct.pack("<H", 1))])
     door_a = rec(b"REFR", 0x001020, [(b"NAME", struct.pack("<I", 0x000900)), (b"DATA", struct.pack("<6f", 70.0, 70.0, 0.0, 0, 0, 0))])
@@ -170,10 +174,11 @@ class InteriorNavmeshTests(unittest.TestCase):
             self.assertEqual(rep["nvmis_added"], 3)
             self.assertFalse(rep["navi_merged"])
 
-            # CellA: 1 NAVM, 1 matched door, 1 unmatched F_DOOR cleaned up cleanly (0 validation errors)
+            # CellA: 1 NAVM, 1 matched door, 1 unmatched F_DOOR cleaned up, 1 valid waypoint (stale tri 99 dropped)
             ca = rep["cells"]["FO4Port_TestCellA"]
             self.assertEqual(ca["navm_count"], 1)
             self.assertEqual(ca["doors_matched"], 1)
+            self.assertEqual(ca["waypoints"], 1)
             self.assertEqual(ca["validation_errors"], 0)
 
             # CellB: 2 NAVMs with 2 symmetric cross-NAVM portal links preserved!
