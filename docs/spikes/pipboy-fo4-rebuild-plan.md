@@ -1178,9 +1178,9 @@ What each other outcome points to (leads, not causes; the Lone Wanderer's review
 - **No crash and no page body:** as S1-c2's outcome of that name.
 - **A body, but E does not turn it:** as S1-c2's outcome of that name.
 
-**S1-c4, the slice: the shell's SPECIAL list made safe before `InvalidateData` (plugin code, FAL-1025).** Gemini (PC) read
-Fallout 4's Pip-Boy movies (the PC's private report `gemini-pipboy-data-contract`, §4 to §6), and the Claude PC checked
-the main claim in the decompiled AS3: the shell's `DataObj` constructor pushes 7 empty objects into its SPECIAL list,
+**S1-c4, the slice: the shell's SPECIAL list made safe before `InvalidateData` (plugin code, FAL-1025).** Fallout 4's
+Pip-Boy movies were read on the PC and the main claim was checked there:
+the shell's `DataObj` constructor pushes 7 empty objects into its SPECIAL list,
 `onPageLoadComplete` calls `InvalidateData`, the change event reaches all three STAT tabs (the hidden SPECIAL tab too),
 that tab takes `DataObj.SPECIALList`, and `SPECIALListEntry.SetEntryText` calls `value.toString()` on each entry: AS3
 TypeError #1010 on `{}`, with no try/catch in the dispatch. Fallout 4's engine fills the list first; our stand-in only

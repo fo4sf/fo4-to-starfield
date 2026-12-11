@@ -1322,7 +1322,7 @@ supported hypothesis / unresolved. Older research lives in docs/JOURNAL.md and d
 
 ## 2026-10-16 Claude: Starfield's compressed-mesh decoder and our SIMD tree keys (the collision crash)
 - Question: why does Havok assert "Unknown primitive type in compressed mesh" (hknpCompressedMeshShapeInternals.cpp:939,
-  Starfield.exe+0x36F418B, every WER report since 10-12) and why did the owner's crash dump show the closest-points
+  Starfield.exe crash site H1, every WER report since 10-12) and why did the owner's crash dump show the closest-points
   query of vault_cart_01's mesh (40 primitives, one data run {0, 40}) searching the data runs for primitive 40?
 - Method: FO4 source (hkpackfile) and converted blob (hktagfile) of vault_cart_01 side by side; 837 vanilla compressed
   meshes (random 1,500-NIF sample of Starfield - Meshes01.ba2) decoded the same way; src/fo4sf/meshcheck.py.

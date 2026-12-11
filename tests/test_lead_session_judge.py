@@ -51,7 +51,7 @@ SYNTHETIC_SESSION_1_LOGS = {
             "[00:00:07] [info] step=process_user_event name=Cancel handled=0 down=1",
             "[00:00:08] [info] step=toggle n=1 ignored=menu_open menu=Console",
             "[00:00:09] [info] step=request_open by=map_key page=3 ignored=menu_open menu=Console",
-            "[00:00:10] [info] step=starmap_block_install menu=GalaxyStarMapMenu found=1 slot=0 orig_rva=0x01AB20",
+            "[00:00:10] [info] step=starmap_block_install menu=GalaxyStarMapMenu found=1 slot=0 orig_rva=0x1AB2",
             "[00:00:11] [info] step=starmap_blocked n=1 blocked menu=GalaxyStarMapMenu route=create non_null=1",
             "[00:00:12] [info] step=starmap_blocked n=2 blocked menu=GalaxyStarMapMenu route=create non_null=1",
         ]

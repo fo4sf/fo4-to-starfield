@@ -7,7 +7,7 @@ only), the model walks clean, so that is now `convert_codsworth.py`'s default (s
 
 ## The crash
 - v6c crashes near Red Rocket and at the museum, seconds after the fight ends or the mission completes. All three dumps
-  have the same fault: ACCESS_VIOLATION reading at Starfield.exe+0x2bf016b (rcx 0x3ca3d70a, r12 0x6666666666666600).
+  have the same fault: ACCESS_VIOLATION reading at Starfield.exe crash site RR (rcx 0x3ca3d70a, r12 0x6666666666666600).
   **Verified** from the dumps.
 - Ruled out by the owner's in-game tests: map markers (both disabled, still crashed). Workshop stations are unlikely:
   v5 had the same 29 stations and walked past Red Rocket.
@@ -39,7 +39,7 @@ How to read the results:
 
 ## v6e result (2026-10-21)
 - v6e crashes 15 s after the walk test moves the player to Red Rocket. ProcDump caught it at 15:44:33 local (two dumps,
-  identical). `scripts/game/minidump_read.py` (#451) gives: ACCESS_VIOLATION at **Starfield.exe+0x2bf016b** (game
+  identical). `scripts/game/minidump_read.py` (#451) gives: ACCESS_VIOLATION at **Starfield.exe crash site RR** (game
   1.16.244.0), reading 0x19a87db9280, with **rcx 0x3ca3d70a** and **r12 0x6666666666666600**, the same as the three v6c
   dumps. **Verified.** The v6c dumps are gone, so the comparison uses the values recorded above.
 - rcx 0x3ca3d70a is exactly the bit pattern of the float 0.02, so the game is handling a number where it expects a
@@ -110,7 +110,7 @@ Steps (PC install thread; D: needs room for one more staged core, and keeps its 
 
 ## v6h result (2026-10-21)
 - v6h crashes about 16 s after the walk test's move to Red Rocket (17:22:04 local), within 2 s of arrival. The dump
-  matches the others: Starfield.exe+0x2bf016b, rcx 0x3ca3d70a, r12 0x6666666666666600. Process commit was 12.79 GiB,
+  matches the others: Starfield.exe crash site RR, rcx 0x3ca3d70a, r12 0x6666666666666600. Process commit was 12.79 GiB,
   the system had 3.78 GiB available and 45.53 of 61.16 GiB commit, and the 1 s memory log is flat through the load.
   **Verified** (PC report).
 - So the counter and safe door rigs are cleared too, and no door rig near Red Rocket is left. The counter door's 0.02
@@ -118,7 +118,7 @@ Steps (PC install thread; D: needs room for one more staged core, and keeps its 
 
 ## Mission-off control (Card D, 2026-10-21)
 - v6h with FO4SFMission.esm off crashes the same way, about 16 s after the move to Red Rocket (17:39:41 local).
-  Starfield.exe+0x2bf016b, rcx 0x3ca3d70a, r12 0x6666666666666600; process commit 13.29 GiB, 3.99 GiB available.
+  Starfield.exe crash site RR, rcx 0x3ca3d70a, r12 0x6666666666666600; process commit 13.29 GiB, 3.99 GiB available.
   The plugin was confirmed off before launch and in the cycle's active line. **Verified** (PC report).
 - So the mission script (and its MoveTo of Preston, the raiders and Codsworth) is ruled out.
 - Side note: after the game exited, Plugins.txt had FO4SFMission.esm ticked again while the toggle still read off,
@@ -156,7 +156,7 @@ v6h with one change: flat door leaves get a 0.05 half-extent, not 0.02 (this PR'
 
 ## v6i result (2026-10-22)
 - v6i (the 0.05 leaf floor, `nif_float_scan.py` finds 0x3ca3d70a in 0 of its 11,768 collision NIFs) still crashes about 16
-  s after the move to Red Rocket (19:34:40 local). The dump is the same: Starfield.exe+0x2bf016b, rcx 0x3ca3d70a, r12
+  s after the move to Red Rocket (19:34:40 local). The dump is the same: Starfield.exe crash site RR, rcx 0x3ca3d70a, r12
   0x6666666666666600. Memory is flat (working set peak 9.88 GB, 3.52 GB free at the lowest). **Verified** (PC report).
 - So the door-leaf boxes are cleared too: the 0.02 the loader reads comes from somewhere else. The floor change (#455)
   stays, as it is harmless. Only codsworth.nif's shader properties still hold the value among the NIFs, and Codsworth

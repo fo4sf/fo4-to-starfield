@@ -201,7 +201,7 @@ Every line below is measured from the read-only local installs (`Fallout`, `Fall
    - **FNV:** `0` settlements; **`105` `RCPE` recipes / `10` `RCCT` categories** (`recipe_menu.xml`); `56` `ARMO` PA suits; `8`-slice `companion_wheel_menu.xml` + `Companion Nerve`.
    - **FO4:** `29` Commonwealth workshops + `2,161` `COBJ` + `31` `CMPO`; `25` climb-in PA `FURN`s (`PowerArmorRace` `0001D31E` + `FusionCore`); `1` companion (`CA_*` affinity).
    - **FO76:** Portable **C.A.M.P.** + Blueprints + `14,797` `COBJ` + `44` `CMPO`; `25` PA `FURN`s + `315` PA `ARMO`s + inventory chassis recall; `1` Lite Ally.
-   - **Starfield (Engine):** `WorkshopKeyword` (`00054BA7`) + `OutpostBeaconActivator` (`002C60E9`) + `3,009` `COBJ` + `332` `IRES` (`WorkshopProbe` PASS); live `SwitchToPowerArmor` (`+0x1fcb100`, needs `6` `BPTD` limb `AVIF`s); live `SQ_Followers` (`00D773` uncapped `ActiveFollowers`) + `SQ_Groups` (`1A9565`).
+   - **Starfield (Engine):** `WorkshopKeyword` (`00054BA7`) + `OutpostBeaconActivator` (`002C60E9`) + `3,009` `COBJ` + `332` `IRES` (`WorkshopProbe` PASS); live `SwitchToPowerArmor` (needs `6` `BPTD` limb `AVIF`s); live `SQ_Followers` (`00D773` uncapped `ActiveFollowers`) + `SQ_Groups` (`1A9565`).
 
 ---
 

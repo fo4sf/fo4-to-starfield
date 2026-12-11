@@ -101,7 +101,7 @@ python scripts/core/make_core_bundle.py sidecar-install --bundle-dir <cand2d-pla
    - Approach the Pip-Boy beside the Vault-Tec skeleton (`0A00080F`, now using `Starfield.esm:0x1CCAC2` native activator collision at `PipboyWorldCenter`, `Scale = 1.0`). Aim at the activator prompt **`Take Pip-Boy 3000`** and press **`E`** -> `pipboy pickup equipped flag=1 worn=true`.
    - **`U1` Single-Line Console Fallback (ONLY if `0A00080F` still shows no prompt or fails on `E` — `R15` record as `U1 FAIL` and continue to test lift/surface):** Put **`0A00080F.Activate 14`** into `<starfield-dir>/u1pick.txt` and run `bat u1pick` in Console (zero `M`/`N`/`V` typed interactively; confirm `0A` via `help "Pip-Boy 3000" 4 ACTI`).
    - Activate the gear-door console (`0A000819`) -> `cog door console activated`, `stage 30 by=vault_console` (gear door opens visually).
-   - Step onto the exit lift platform (`0x000801`): confirm `Continue` first prints `elevator continue refused: special unconfirmed`, then complete the 2-page `28`-pt `FO4SF_NewGameSpecial` fallback (`elevator attribute_allocation fallback=FO4SF_NewGameSpecial`), and press **`Continue`** to ride the animated lift (`ascent carried confirmed`) onto the Commonwealth hilltop (`stage 40 by=Trigger`, `landed z=<z> confirmed=True fallback=false`, `stage 200 by=Trigger`, zero `Starfield.exe+0x41efd6` crash with `FO4SFRouteLoot.esm` OFF).
+   - Step onto the exit lift platform (`0x000801`): confirm `Continue` first prints `elevator continue refused: special unconfirmed`, then complete the 2-page `28`-pt `FO4SF_NewGameSpecial` fallback (`elevator attribute_allocation fallback=FO4SF_NewGameSpecial`), and press **`Continue`** to ride the animated lift (`ascent carried confirmed`) onto the Commonwealth hilltop (`stage 40 by=Trigger`, `landed z=<z> confirmed=True fallback=false`, `stage 200 by=Trigger`, zero `Starfield.exe crash site T1` crash with `FO4SFRouteLoot.esm` OFF).
    - **Step 2 remaining breaks & exact next fix:** (a) If `0A00080F` still fails crosshair activation, inspect `pipboy activator registered ref=... pos=...` vs player coordinates and raise `0A00080F` onto an unobstructed desk/pedestal or proximity trigger; (b) if `FO4SFRouteLoot.esm` is ever re-enabled later, isolate `T1` via the `--split bases-only` vs `--split ext-overrides-only` builds first.
 
 ```console
@@ -261,7 +261,7 @@ step=map_unregister ok=1
 ```
 
 ### Negative / FAIL Conditions
-- Access violation at `Starfield.exe+0x2540dc6` on outdoor `M` (`T2`), `GalaxyStarMapMenu` remaining open over our map, `2.0 s` unwanted raise stall (`Arm=1` leaked), or garbled boot strips (`BootOnFirstOpen=1` leaked).
+- Access violation at `Starfield.exe crash site T2` on outdoor `M` (`T2`), `GalaxyStarMapMenu` remaining open over our map, `2.0 s` unwanted raise stall (`Arm=1` leaked), or garbled boot strips (`BootOnFirstOpen=1` leaked).
 
 ---
 
@@ -353,7 +353,7 @@ FO4SFLIST rt=<rt> summary ok=true host_menu=DialogueMenu replaced_swf=false end=
 
 | Item | Current State (`W1`) | Concise Next Step After `main` Merge |
 |---|---|---|
-| **`T1` Route-Loot Split** (`FO4SFRouteLoot.esm`) | OFF by default in both `player` and `test`. | Run `--split bases-only` vs `--split ext-overrides-only` in one quick Warfare session to isolate `+0x41efd6` (`+0x1f0`) before re-enabling container loot. |
+| **`T1` Route-Loot Split** (`FO4SFRouteLoot.esm`) | OFF by default in both `player` and `test`. | Run `--split bases-only` vs `--split ext-overrides-only` in one quick Warfare session to isolate crash site T1 (`+0x1f0`) before re-enabling container loot. |
 | **`T3` Pre-World Start-Box Queue** (`--fade-hold`) | OFF in `--profile player` (`FadeHold=false`). | Trace what holds the first `Message.Show()` after `LoadingMenu` on a fresh New Game, or retire message-box start selection in favor of Variant `(b)` `FO4SF_SetupMenu`. |
 | **`T6` Dialogue Choice Host** (`0x1814` vs `#792`) | `0x1814` staged in `FO4SFMission.esm` (`player`) and `FO4SFListDialogue.esm` (`test`), unproven in game. | If `0x1814` fails in Cards 2d-3/2d-5, diff against a live Starfield `BeginOnPlayerActivate` scene or route 4-slot FO4 scenes through `#792`'s 4-option dialogue wheel SWF. |
 | **`T7` Pip-Boy Arm Raise & Boot Movie** (`N1`) | `Arm=0`, `BootOnFirstOpen=0` safe defaults. | Test bare-forearm `Chronomark` (`0x00080D`) visibility with slots `3`/`8`/`35` unequipped (`docs/ui/pipboy-arm-visibility-study.md`) + `$ConsoleFont` boot SWF on an owner-eyes session; rebase `#780` for 3D wrist render target. |

@@ -130,9 +130,9 @@ Kits built at 5133e77c (the delta to 67521dd8 is the doc only), run by the owner
 **Correction (owner PC, 11 Nov 03:55 UTC): the call is not dead, the game refuses our suit and says so.** Both sessions'
 `Papyrus.0.log` hold `error: FO4SF_PAProbeSuitRef (09000804): is not valid power armor furniture.` from
 `Actor.SwitchToPowerArmor() - "<native>"`. The probe's own user log cannot see that, so "no logged change" hid a refusal;
-the reader now also reads the game's Papyrus log (below). Offline read of Starfield.exe 1.16.244.0 beside Fallout4.exe
-(names and offsets only, owner PC): the Actor registrar binds `SwitchToPowerArmor` to live code (rva 0x1fcb100, 0x1F6
-bytes) with the same branches and error strings as Fallout 4's; on success it calls a large function (rva 0x12d4b20) that
+the reader now also reads the game's Papyrus log (below). Checked on the owner PC
+against Fallout 4: `SwitchToPowerArmor` is bound to live code
+with the same branches and error strings as Fallout 4's; on success it calls a large function that
 creates the actor's power armor extra data and reads `PowerArmorRace_DO`; the default objects are read by code
 (`PowerArmorKeyword_DO` 38 reads, `PowerArmorRace_DO` 16, `PowerArmorArmorKeyword_DO` 11, ...). There is no
 `IsInPowerArmor` native in either game. The first reading of the validity check ("a FURN carrying `PowerArmorKeyword_DO`'s
@@ -156,8 +156,8 @@ count, `IsInPowerArmor` and the player's furniture. The fallback (race swap plus
   (FurnitureTypePowerArmor in Starfield.esm). So the writer's FURN keywords were the bug, not the default objects.
 * **The gate passes with the keyword on the reference:** `addkeyword 0003430B` on the reference, `haskeyword` then prints 1.00;
   stage 10 then logs `step` and one `before` state line, no "not valid power armor furniture" in Papyrus.0.log, and **the game
-  died one second later**: 0xC0000005 at `Starfield.exe+0xb6508b`, `cmp byte ptr [r15+2Eh],0CFh` with r15 = 0 (a null form
-  pointer; the byte compared is a form type). Evidence `probe-pa-20261111T040702Z` on the PC.
+  died one second later**: 0xC0000005 at `Starfield.exe crash site PA1` (a null form
+  pointer where a form type is compared). Evidence `probe-pa-20261111T040702Z` on the PC.
 * Reading: the entry call is alive in Starfield and does real work once the furniture is valid. It then needs something the
   kit does not supply (only the race slot was filled; frame furniture, frame armor, armor keyword and battery default objects
   were empty, and the suit is a copied chair). **Which piece is the null is unresolved** (the owner PC is reading the dump and the exe).
@@ -177,10 +177,10 @@ and the reader prints it: **false** = the call will be refused; **true** = a rea
 
 ## The frame armor (owner PC, 11 Nov 04:17 UTC) and the `armor` variant
 
-**Verified (owner PC, offline read of the recorder dump and Starfield.exe 1.16.244.0; names and offsets only):** the 04:12
-crash is on the Papyrus thread inside the native call itself (return addresses inside the success path 0x12d4b20 and the
-native 0x1fcb100). The crashing function (0xb64fc0) tests the form type of its second argument, an item form, without a
-null check, and that argument is null. The null comes from `0x12cb810(actor, 0)`, which returns **the frame armor**: it starts
+**Verified (owner PC, reading of the recorder dump):** the 04:12
+crash is on the Papyrus thread inside the native call itself (in its success path).
+The crashing function tests the form type of its second argument, an item form, without a
+null check, and that argument is null. The null comes from the engine's frame-armor lookup, which returns **the frame armor**: it starts
 from `PowerArmorDefaultFrameArmor_DO` (accepted only if it is an ARMO); if the actor already has power armor extra data and
 the power armor race it searches the actor's inventory for armor carrying the keyword of `PowerArmorFrameKeyword_DO`
 (`isPowerArmorFrame` 0015503F); one more inventory branch is not decoded. With the default object empty it returned null.
@@ -253,11 +253,11 @@ takes the session folder's copy; the default is the game's own `Logs\Script\Papy
 
 ## Result of the probe: the entry is alive, its content is missing (owner PC, 11 Nov 05:16 to 05:27 UTC)
 
-**Verified (owner PC; offline read of the recorder dump and Starfield.exe 1.16.244.0, names and offsets only).** Same kit
+**Verified (owner PC; reading of the recorder dump).** Same kit
 (18b34a0d, `race,furniture,keyword,armor`) with the console `addkeyword` in front of stage 10: step line `haskw=true addkw=NA
 haskw2=true haskwc=true` (the `addkw=NA` was the script's wrong name, fixed at 51a03e53: `ObjectReference.AddKeyword`);
-no "not valid power armor furniture" in Papyrus.0.log; about one second later 0xC0000005 at `Starfield.exe+0x12cf1c0`
-(`movzx eax, byte ptr [r8+9]`, r8 = 0). Evidence `probe-pa-20261111T051557Z` on the PC.
+no "not valid power armor furniture" in Papyrus.0.log; about one second later 0xC0000005 at `Starfield.exe crash site PA2`
+(a null pointer read). Evidence `probe-pa-20261111T051557Z` on the PC.
 
 What the second null is: the engine has already switched the player to the power armor race (our `FO4SF_PARace`) and is
 equipping the frame armor; the equip routine (0x12cf130, called with the actor and the frame armor) takes the race's body
@@ -284,7 +284,7 @@ form component changed it); `AddKeyword` on the reference is the working route.
 **Reproduced from the card alone (owner PC, 11 Nov 05:38 to 05:43 UTC, 51a03e53, `armor` kit, no console help).** Stage 10 line
 `haskw=false addkw=Done haskw2=true haskwc=true`: `ObjectReference.AddKeyword` from Papyrus works on the reference, and the base
 keyword is still not seen before it. No "not valid power armor furniture" line; the game ends about seven seconds after the stage
-line with 0xC0000005 at `Starfield.exe+0x12cf1c0`, r8 = 0, the same place as at 05:20. The reader reports stage 10 as `no reading
+line with 0xC0000005 at `Starfield.exe crash site PA2`, r8 = 0, the same place as at 05:20. The reader reports stage 10 as `no reading
 after the call: the log ends inside it` (a crash is a result), stages 20 and 30 `not run`, `CONTROL OK`. No save. Evidence on the PC:
 `pc-708-51a03e53\stage-armor`, `probe-pa-20261111T053843Z`.
 

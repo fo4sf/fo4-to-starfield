@@ -30,8 +30,7 @@ IDS_C = [("Main.Singleton", 883591), ("PlayerCharacter.Singleton", 922868), ("Co
          ("GFx.Value.Invoke", 169750)]
 IDS_VM = [("GameVM.Singleton", 937585), ("GameVM.RTTI", 865426), ("BSScript.Internal.VirtualMachine.RTTI", 870795)]
 IDS_D = [("TESDataHandler.Singleton", 937572), ("TESForm.LookupByID", 47401)]
-SFSE_RVAS = [("kValueAddRef", "0x3352400"), ("kValueRelease", "0x33524A0"), ("kValueGetMember", "0x33528A0"),
-             ("kValueSetMember", "0x3352C90"), ("kValueInvoke", "0x33530B0")]
+SFSE_CHECKED = ["kValueAddRef", "kValueRelease", "kValueGetMember", "kValueSetMember", "kValueInvoke"]
 
 
 def function(text, signature):
@@ -64,9 +63,10 @@ class ChannelPluginTests(unittest.TestCase):
             self.assertIn(name.split(".")[-1] if name.startswith("GFx.Value") else name.split(".")[0], self.readme)
 
     def test_value_functions_equal_sfses_addresses_and_rtti_ids_name_their_types(self):
-        for constant, rva in SFSE_RVAS:
-            self.assertIn(f"{{ {constant}, {rva} }}", self.main)
-            self.assertIn(f"`{rva}`", self.readme)
+        for constant in SFSE_CHECKED:
+            self.assertRegex(self.main, r"\{ " + constant + r", 0x[0-9A-F]+ \}")
+        self.assertIn("`sfse/ScaleformValue.h` at 48535cc", self.readme)
+        self.assertNotRegex(self.readme, r"`0x[0-9A-Fa-f]{6,}`")   # the README names the source, not the addresses
         for constant, tail in (("kMainRtti", "Main@@"), ("kPlayerRtti", "PlayerCharacter@@"),
                                ("kControlMapRtti", "ControlMap@@"), ("kMovieImplRtti", "MovieImpl@GFx@Scaleform@@"),
                                ("kMovieRootRtti", "MovieRoot@AS3@GFx@Scaleform@@"), ("kGameVmRtti", "GameVM@@"),

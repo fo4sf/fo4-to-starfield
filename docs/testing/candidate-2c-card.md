@@ -133,7 +133,7 @@ python scripts/core/make_core_bundle.py sidecar-install --bundle-dir <cand2c-pla
 1. **Walk to the Lift & Save Once Before `Continue`:** Pick up Vault pistol (`0x24561C`) -> Pip-Boy (`0x00080F`; run **Card 2c-5 `N1`** right here before opening the gear door!) -> open gear door via console `0x000819` (`stage 30 by=vault_console`) -> step onto lift (`0x000801`: `Continue`, `S.P.E.C.I.A.L.`, `Stay` — confirm pressing `Continue` first shows modal `FO4SF_NewGameExitNeedSpecialMsg` `0x00081F`, no `"Character"` button) -> confirm `40`-point S.P.E.C.I.A.L. (`source=Lift`) -> choose **`Stay`** and **Quicksave (`F5`)** in front of the lift (`h00SuspectsRead` is still `false` until `Continue` is pressed!).
 2. **Ride 0 (Clean `2c` Baseline, all `8` globals `0`):** Press **`Continue`** on the lift (`UnregisterStartLoadingHook()` and `N2` are active by default).
    - **If Ride 0 LANDS:** `H00` did not recur on `2c`; go straight to **"When a Ride Lands"** below!
-3. **If Ride 0 Crashes (`Starfield.exe+0x41efd6`), Drop Batch Files into `<starfield-dir>/<id>.txt` and Reload the Pre-Lift Save (`<= 4` Bisect Rides Total):**
+3. **If Ride 0 Crashes (`Starfield.exe crash site T1`), Drop Batch Files into `<starfield-dir>/<id>.txt` and Reload the Pre-Lift Save (`<= 4` Bisect Rides Total):**
    - **Bisect Ride 1 (`bat h00a` — Group A, the `4` arrival/hook/map suspects `07000890..07000893`):**
      - **If Ride 1 LANDS** (culprit is in `0890..0893`): reload pre-lift save and run **Bisect Ride 2 (`bat h00a1` — `07000890, 07000891`)**:
        - Ride 2 LANDS -> reload and run **Bisect Ride 3 (`bat h00s0` — `07000890` only)**: LANDS = `07000890` (`SkipLoadingHook`); CRASHES = `07000891` (`ClearChargenBeforeSurface`). (**`3` bisect rides**)
@@ -241,7 +241,7 @@ step=map_markers n=<k> discovered=1 undiscovered=<u_cnt> player_idx=<idx> corner
 ```
 
 ### Negative / FAIL Conditions
-- Access violation at `Starfield.exe+0x41efd6` after `surface moveto`, `mode loading menu closed` firing at surface arrival (proves `UnregisterStartLoadingHook` missed an edge), `exit fallback by=move`, or `fallback=True`.
+- Access violation at `Starfield.exe crash site T1` after `surface moveto`, `mode loading menu closed` firing at surface arrival (proves `UnregisterStartLoadingHook` missed an edge), `exit fallback by=move`, or `fallback=True`.
 
 ---
 
