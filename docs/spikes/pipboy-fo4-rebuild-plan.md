@@ -23,7 +23,7 @@ change.
 
 **What we load today (verified, source).**
 - The plugin registers its own menu and loads `Interface/FO4SF_PipboyMenu.swf` from our archive through the engine's
-  `IMenu::LoadMovie` (`sfse/FO4SFPipboyMenu/src/main.cpp`, `kLoadMovieRva`).
+  `IMenu::LoadMovie` (`sfse/FO4SFPipboyMenu/src/main.cpp`, Address Library id 130618, slot 0x06).
 - Starfield's player runs it as an ActionScript 3 movie: the plugin accepts the movie's root only when its RTTI is
   `MovieRoot@AS3@GFx@Scaleform` (`kMovieRootRtti`).
 - Our movie is built by `scripts/ui/make_pipboy_kit.py`: CWS (zlib), SWF version 12, the AS3 bit set in
@@ -407,10 +407,10 @@ Address Library ids (`IdCount()` gave `kIdCountB`). `RootOf` compares the movie 
 `Address(kMovieRootRtti)`, one of stage c's ids, which stage 2 had never read. So the first try refused, once, with
 `refuse step=channel what=movie_root ...`, and that turns the channel off: every later try returns at once with no
 root. Stage 3, where our own movie's channel works on this PC, reads and checks those ids
-(`step=channel_ids value_functions=sfse_equal rtti_names=ok`).
+(`step=channel_ids rtti_names=ok`).
 
 **The fix (this card's head):** with `CodeObj=1`, stage 2 reads and checks stage c's ids as stage 3 does. At load, the
-log then shows `step=channel_ids value_functions=sfse_equal rtti_names=ok` before `step=ready stage=b`.
+log then shows `step=channel_ids rtti_names=ok` before `step=ready stage=b`.
 
 PASS: one `step=code_obj ... root=1 ... set=3 of=3 read_back=1 names=PlaySound,HideMenu`, with the `when=` and
 `try=` that found the root. Then `step=code_call` lines, `name=PlaySound` with their `arg0`, and one `name=HideMenu`.
