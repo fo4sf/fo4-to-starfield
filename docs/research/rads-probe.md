@@ -21,7 +21,7 @@ Task: FAL-213. Status: **run in game five times; the crash is fixed; our spell h
 
 ## The second session (head 41d3f968): cause found
 
-Same crash at stage 20 (0xC0000005, read of 0x15c at `Starfield.exe+0x17850f4`), with the spell and effect already copied
+Same crash at stage 20 (0xC0000005, read of 0x15c at `Starfield.exe crash site RAD1`), with the spell and effect already copied
 from vanilla records. Stage 10 passed, **including our own value taking a number**: `wrote=50 read=50`, then `wrote=0 read=0`.
 **Verified.** The owner PC's reading of the crash dump (an engine reading on the owner PC, not a game test): at `Spell.Cast` the engine
 starts our effect, asks its MGEF for its **actor value**, gets null, and reads that actor value's flags.

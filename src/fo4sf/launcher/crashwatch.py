@@ -3,7 +3,7 @@ start to exit (owner, 2026-10-21: "rebuild the crash watcher to be allowed to st
 
 The old watcher (C:\\Modding\\tools\\crashwatch.cmd on the owner's PC) was a loop the player started by hand:
 `procdump64.exe -accepteula -e 1 -f "80000003" -ma -n 1 -w Starfield.exe <folder>`, again and again, all day. It
-caught the museum crashes (three full dumps, ACCESS_VIOLATION at Starfield.exe+0x2bf016b), but:
+caught the museum crashes (three full dumps, ACCESS_VIOLATION at Starfield.exe crash site RR), but:
   - it ran whether or not anyone was playing, and only stopped when someone killed it;
   - `-w` attached the instant Starfield.exe appeared, the leading lead for Steam's "ERROR 84" launch failures;
   - full dumps only (about 18 GB each);

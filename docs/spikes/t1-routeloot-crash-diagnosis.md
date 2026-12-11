@@ -1,7 +1,7 @@
 # T1 Diagnosis: `FO4SFRouteLoot.esm` Exterior Arrival Crash (`0x1F0`)
 
 ## Status
-- **Live game reproduction (Candidate 2c):** **Verified (`2/2` crash ON, `2/2` clean OFF)** — Warfare arrival near Sanctuary Hills crashed `2/2` runs ~5 s after `warfare gear n=4` at `Starfield.exe+0x41efd6` reading `[null + 0x1F0]` when `FO4SFRouteLoot.esm` was active, and landed cleanly `2/2` runs (`warfare move ok=true`, `stage 210`) when only `FO4SFRouteLoot.esm` was toggled off.
+- **Live game reproduction (Candidate 2c):** **Verified (`2/2` crash ON, `2/2` clean OFF)** — Warfare arrival near Sanctuary Hills crashed `2/2` runs ~5 s after `warfare gear n=4` at `Starfield.exe crash site T1` reading `[null + 0x1F0]` when `FO4SFRouteLoot.esm` was active, and landed cleanly `2/2` runs (`warfare move ok=true`, `stage 210`) when only `FO4SFRouteLoot.esm` was toggled off.
 - **Pointer member at `+0x1F0`:** **Verified** in `CommonLibSF` (`RE/T/TESWorldSpace.h`, `RE::TESWorldSpace`): offset `+0x1F0` is `TESWorldSpace::lightingTemplate` (`BGSLightingTemplate*`), immediately above `TESWorldSpace::parentWorld` (`+0xE0`).
 - **Root-cause mechanism:** **Supported hypothesis (pending 1-session `bases-only` vs `ext-overrides-only` split run)** — secondary-plugin exterior `WRLD` + grid `CELL` overrides over the planet-overlaid `FO4Core_Commonwealth` worldspace (`FO4TerrainCore.esm` + `FO4TerrainCore_Mars.esm`) attach with a null runtime `TESWorldSpace*`, matching the `FAL-273` Run 4 `cell-only` control (`src/fo4sf/plugin_verify.py`).
 

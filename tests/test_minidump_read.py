@@ -25,7 +25,7 @@ TEXT = b"meshes\\fo4port\\door.nif\0\0" + "FO4TerrainCore.esm".encode("utf-16-le
 
 
 def build(memory_list=False, vm_flags=0x7, sys_flags=0x2, thread_list=False):
-    """A minidump: Starfield.exe and ntdll.dll, an access violation reading 0x3ca3d70a at Starfield.exe+0x2bf016b,
+    """A minidump: Starfield.exe and ntdll.dll, an access violation reading 0x3ca3d70a at Starfield.exe+0x123456,
     and four stack slots at rsp: a plain number, ntdll+0x1234, Starfield.exe+0x10, and 0."""
     stack = struct.pack("<4Q", 42, DLL + 0x1234, BASE + 0x10, 0) + (TEXT if thread_list else b"")
     names = [("C:\\Games\\Starfield.exe", BASE, SIZE, (1 << 16 | 16, 244 << 16)), ("C:\\Windows\\ntdll.dll", DLL, DLL_SIZE, (0, 0))]
@@ -45,10 +45,10 @@ def build(memory_list=False, vm_flags=0x7, sys_flags=0x2, thread_list=False):
     entries.append((md.MODULE_LIST, len(mods), add(mods)))
     ctx = bytearray(1232)
     regs = dict.fromkeys(md.REGS, 0)
-    regs.update(rcx=0x3CA3D70A, r12=0x6666666666666600, rsp=RSP, rip=BASE + 0x2BF016B, rdx=RSP + 32)
+    regs.update(rcx=0x3CA3D70A, r12=0x6666666666666600, rsp=RSP, rip=BASE + 0x123456, rdx=RSP + 32)
     struct.pack_into("<17Q", ctx, 0x78, *(regs[k] for k in md.REGS))
     ctx_rva = add(bytes(ctx))
-    exc = struct.pack("<II", 7, 0) + struct.pack("<IIQQII", 0xC0000005, 0, 0, BASE + 0x2BF016B, 2, 0) \
+    exc = struct.pack("<II", 7, 0) + struct.pack("<IIQQII", 0xC0000005, 0, 0, BASE + 0x123456, 2, 0) \
         + struct.pack("<15Q", 0, 0x3CA3D70A, *([0] * 13)) + struct.pack("<II", len(ctx), ctx_rva)
     entries.append((md.EXCEPTION, len(exc), add(exc)))
     if memory_list:
@@ -88,7 +88,7 @@ class MinidumpRead(unittest.TestCase):
             d = md.Dump(build(memory_list))
             exc, regs = d.exception()
             self.assertEqual((exc["name"], exc["at"], exc["access"], exc["target"], exc["thread"]),
-                             ("ACCESS_VIOLATION", "Starfield.exe+0x2bf016b", "read", "0x3ca3d70a", 7))
+                             ("ACCESS_VIOLATION", "Starfield.exe+0x123456", "read", "0x3ca3d70a", 7))
             self.assertEqual((regs["rcx"], regs["r12"]), (0x3CA3D70A, 0x6666666666666600))
             self.assertEqual([(o, w) for o, _v, w in d.stack_scan(regs["rsp"], 64)],
                              [(8, "ntdll.dll+0x1234"), (16, "Starfield.exe+0x10")])
@@ -126,11 +126,11 @@ class MinidumpRead(unittest.TestCase):
                 f.write(b"not a dump")
             with contextlib.redirect_stdout(io.StringIO()) as text:
                 self.assertEqual(md.main([good, bad, "--json", out]), 1)
-            self.assertIn("ACCESS_VIOLATION (0xC0000005) at Starfield.exe+0x2bf016b (module version 1.16.244.0)",
+            self.assertIn("ACCESS_VIOLATION (0xC0000005) at Starfield.exe+0x123456 (module version 1.16.244.0)",
                           text.getvalue())
             self.assertIn("not a minidump", text.getvalue())
             with open(out) as f:
-                self.assertEqual([s["exception"]["at"] for s in json.load(f)], ["Starfield.exe+0x2bf016b"])
+                self.assertEqual([s["exception"]["at"] for s in json.load(f)], ["Starfield.exe+0x123456"])
 
 
 if __name__ == "__main__":

@@ -1624,7 +1624,7 @@ splitting in the Guardian proxy) fixed in #254; 0 open.
 
 **The shooting crash (owner playtest rows 3 and 18).** Refuted: the impact-material hypothesis (every material-like
 value in our Havok bodies is a vanilla value). Found: Havok's assertion "Unknown primitive type in compressed mesh"
-(hknpCompressedMeshShapeInternals.cpp:939, the int3 at Starfield.exe+0x36F418B in all 7 WER reports since 12 Oct) in
+(hknpCompressedMeshShapeInternals.cpp:939, the int3 at Starfield.exe crash site H1 in all 7 WER reports since 12 Oct) in
 the compressed-mesh closest-points query of a particle body-collision job. The owner's ProcDump full dump (17.4 GB,
 shooting a Vault 111 cog door) names the shape: vault_cart_01.nif (STAT FO4Port_Vault_Cart_01): numPrimitives 40, one
 data run {0, 40}, yet the query reached primitive index 40: the converted tree's keys reference more primitives than the
@@ -2950,15 +2950,15 @@ Starfield `1.16.244.0`, SFSE `0.2.21`. All timestamps UTC. Game launches, instal
   - **PASS:** Story vault console Pip-Boy gate, Pip-Boy pickup (`worn=true`), gear-door console open (`stage 30 by=vault_console`), 7-button S.P.E.C.I.A.L. box (`sum=40 source=Lift`), lift ride (`ascent carried confirmed elapsed=10.17 z=19.81`), and **Card 3 (`02:02Z–02:09Z`)** Survival toggle ON on start choice + save/quit/reload persistence (`why=Reload`).
   - **FAIL / CRASH:**
     - `H0`: New Game stayed black `> 4 min` behind the fade hold (`mode box waiting s=180`) until cleared via console `FadeOutGame`.
-    - `H00`: **2 of 2 Story runs crashed** ~`4 s` after exterior `surface moveto` at `Starfield.exe+0x41efd6` (null-object read at `+0x1f0`).
+    - `H00`: **2 of 2 Story runs crashed** ~`4 s` after exterior `surface moveto` at `Starfield.exe crash site T1` (null-object read at `+0x1f0`).
     - `Card 4` (`02:25Z–02:30Z`): Warfare S.P.E.C.I.A.L. box logged `shown=1` after Starfield's ENHANCE! creator closed, but never drew on screen (player stranded).
     - `Card A` (`02:38Z–02:42Z`, `test` bundle): `FO4SF_ListTalkCell` loaded and `RELAY OPERATOR / TALK` turned to face the player, but no dialogue menu opened and `FO4SFListDialogue` wrote `0` init lines.
 - **Offline only (19 Nov, Rounds 4 & 5):** Implemented `H00` bisect globals (`0x000890..0x000897`), pre-world neutral start room `FO4SF_StartRoomCell` (`N2`), `sidecar-install` / `sidecar-undo` receipts (`H3`), `Arm=1` wrist-raise INI (`N1`), single-page `FO4SF_SetupMenu` + `setup-options-proposal.md` (`S1`–`S4`), `docs/design/gunplay-study.md` (`#835` `N3`, study only, on `HOLD`), load-door retry fix (`#836` `J1`), and Candidate 2c (`#833` `2e24d36e`).
 - **In game — Candidate 2c (`16:05Z–16:45Z`, `#833` `2e24d36e`, 5 sessions):**
   - **PASS:** `2c-1` swap card (`verify`, `check-bundle`, `exp_install`, `sidecar-install`, `sidecar-undo`, 3 swaps); `FO4SF_StartRoomCell` backdrop with no vault/black screen during start picking; Warfare start landed cleanly in Sanctuary Hills (`stage 210`) once `FO4SFRouteLoot.esm` was held OFF; Pip-Boy boot movie played on first open (`15 s`, `boot_reopen`); Card A room lit and stage `10`/`15` eval lines logged.
   - **FAIL / CRASH:**
-    - `T1`: Warfare start crashed at the exact same `Starfield.exe+0x41efd6` (`+0x1f0`) ~`5 s` after `warfare gear n=4` with `FO4SFRouteLoot.esm` ON, and landed cleanly with ONLY `FO4SFRouteLoot.esm` held OFF.
-    - `T2`: Outdoor `M` with `MapBlockStarMap=1` crashed at `Starfield.exe+0x2540dc6` (`+0xb0`) immediately after `step=starmap_blocked`.
+    - `T1`: Warfare start crashed at the exact same `Starfield.exe crash site T1` (`+0x1f0`) ~`5 s` after `warfare gear n=4` with `FO4SFRouteLoot.esm` ON, and landed cleanly with ONLY `FO4SFRouteLoot.esm` held OFF.
+    - `T2`: Outdoor `M` with `MapBlockStarMap=1` crashed at `Starfield.exe crash site T2` (`+0xb0`) immediately after `step=starmap_blocked`.
     - `T3`: First start-room message box stayed invisible until opening/closing console flushed Starfield's achievements warning.
     - `T4`: Story showed the appearance prompt twice (start room + pod), then `FO4SF_NewGameQuest` went silent after `stage 20`.
     - `T5`: Warfare stayed black behind a loading spinner for `100 s` until console fade lift.
@@ -2968,7 +2968,7 @@ Starfield `1.16.244.0`, SFSE `0.2.21`. All timestamps UTC. Game launches, instal
 ### 2026-11-20 — `T1`/`T2` confirmation in game, Round 6 offline build (`2d ready`), and Owner Two-Track direction
 
 - **In game — Candidate 2c repeat confirmation (`20 Nov 23:10Z`, 2 sessions on unchanged 2c install):**
-  - **T1 CONFIRMED `2/2` EACH WAY:** `FO4SFRouteLoot.esm` ON crashed a second time at `Starfield.exe+0x41efd6` (`+0x1f0`); `FO4SFRouteLoot.esm` OFF landed cleanly a second time (`stage 210`, Sanctuary Hills).
+  - **T1 CONFIRMED `2/2` EACH WAY:** `FO4SFRouteLoot.esm` ON crashed a second time at `Starfield.exe crash site T1` (`+0x1f0`); `FO4SFRouteLoot.esm` OFF landed cleanly a second time (`stage 210`, Sanctuary Hills).
   - **T2 HIDE-ONLY PASS:** With `MapBlockStarMap=0`, pressing `M` outdoors logged `step=map_suppress n=1..3 name=GalaxyStarMapMenu sent=hide` (`6` hides), opened the Commonwealth MAP (`map_markers n=310 discovered=2 ... read_back=match`), closed cleanly on `Tab` (`map_unregister ok=1`), and reopened on `M` with `0` crashes. Observed garbled text strips on the first outdoor `pipboybootsequence` open.
 - **Offline only (20 Nov, Round 6):** Root-caused `T1` (`+0x1F0` -> `TESWorldSpace::lightingTemplate` hypothesis) and added `--split bases-only|ext-overrides-only` plus player-profile omission of `FO4SFRouteLoot.esm` (`#833` `ba45b275`); switched `MapBlockStarMap=0` default + non-null `IMenu` fallback (`#831` `d188450d`); fixed `T4` single `"Character Appearance"` box (`Quick start` button `0`), stage-20 `Timer 1` continuation, and fallback Vault pistol (`#833` `51ad5714`); switched `SCEN` flags `0x2814 -> 0x1814` (`T6`), added `$ConsoleFont` boot SWF patch and `docs/ui/pipboy-arm-visibility-study.md` (`T7`), synced Grok `#5984954658` Warfare indices, and staged Candidate 2d (`#833` `d62af443`, `21`-plugin `player`, `23`-plugin `test`, and `T1` split bundles).
 - **Owner direction (20 Nov):** Established Track 1 (Fallout 4 playable path, `--profile player`) vs Track 2 (Experimental multi-title core, `--profile test`, Class B OFF by default on `main`), safe defaults (`W1`), full ~160-PR merge inventory (`W2`/`W3`), quest fragility & break-it test plan + Pimp-Boy 3 Billion reachability (`W6`), and the `W7` Survival/Hardcore Open Mode design contract (`docs/core/port-requirements.md`).

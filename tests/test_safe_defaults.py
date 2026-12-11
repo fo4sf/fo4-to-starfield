@@ -633,10 +633,10 @@ class SafeDefaultsTests(unittest.TestCase):
         for required_entry in (
             "T1",
             "FO4SFRouteLoot.esm",
-            "0x41efd6",
+            "crash site T1",
             "T2",
             "MapBlockStarMap=0",
-            "0x2540dc6",
+            "crash site T2",
             "FO4SFBridge.esm",
             "T3",
             "FO4SF_StartRoomCell",
