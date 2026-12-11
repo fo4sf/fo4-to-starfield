@@ -197,7 +197,7 @@ namespace
 	constexpr std::uint32_t kRegisterSinkId = 123821;        // libxse ID::BSTEventSource::RegisterSink
 	constexpr std::uint32_t kUnregisterSinkId = 123822;      // libxse ID::BSTEventSource::UnregisterSink
 	constexpr std::uint32_t kIdleExamineWatchFormId = 0x000C154F; // Starfield.esm IDLE IdleExamineWatch
-	constexpr std::size_t   kActorCurrentProcessAt = 0x228;  // Actor::currentProcess (verified in Papyrus Actor.PlayIdle)
+	constexpr std::size_t   kActorCurrentProcessAt = 0x228;  // Actor::currentProcess (checked on the PC)
 	constexpr std::uint32_t kEquipManagerSingletonId = 938503; // ID::ActorEquipManager::Singleton
 	constexpr std::uint32_t kEquipManagerRttiId = 860014;    // RTTI::ActorEquipManager
 	constexpr std::uint32_t kEquipObjectId = 101949;         // ID::ActorEquipManager::EquipObject

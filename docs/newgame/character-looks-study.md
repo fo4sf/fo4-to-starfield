@@ -40,7 +40,7 @@ Unlike `FO4SF_SetupMenu` (which is a full-frame opaque 2D screen with `ShowFirst
 
 All player appearance state lives on `PlayerCharacter::GetSingleton()` (`ID 922868`) and its base `RE::TESNPC*` (`FormID 0x00000007`, `sizeof(TESNPC) == 0x458` in `libxse 9d090c4`), rebuilt onto the live 3D actor via **`Actor::UpdateChargenAppearance` (`ID 97399`)** (`Update3DModel` / facegen refresh):
 
-#### Tier 1 — Identity & Whole-Face Presets (Lowest Risk, Proven RVAs)
+#### Tier 1 — Identity & Whole-Face Presets (Lowest Risk, Proven Engine Calls)
 - **Sex (`Male` / `Female`):** `TESActorBaseData::actorData.flags` (`kFemale = 1 << 0` at `TESActorBaseData + 0x08`) + `TESNPC::GetSex()` (`+0x2E8` helper) followed by swapping to the matching sex's default `NPC_` preset template.
 - **Pronoun (`He/Him`, `She/Her`, `They/Them`):** `TESNPC::pronoun` (`std::uint8_t` at `TESNPC + 0x450`).
 - **Character Name:** `TESFullName::fullName` (`BSFixedStringCS` at `TESFullName + 0x08` on `PlayerRef`'s base `TESNPC`), captured via a clean keyboard text-entry modal on our SWF (letters, spaces, hyphens, apostrophes; `1..26` chars) while `SetupShouldHandleEvent` stops gameplay hotkeys.
@@ -62,7 +62,7 @@ All player appearance state lives on `PlayerCharacter::GetSingleton()` (`ID 9228
 - **Per-Feature `.tri` Morph Sliders (`Nose`, `Jaw`, `Cheeks`, `Brow`, `Mouth`, `Ears`):**
   - Stored in `TESNPC::shapeBlendData` (`BSTHashMap<BSFixedString, float>*` at `TESNPC + 0x448`) and `morphRegionSliderValues` (`+0x438`). Mutating hash maps directly from a plugin risks allocator mismatch unless driven through the engine's own slider mutator function (currently unmapped `REL::ID` in `libxse`; requires an Address Library RVA signature check on `1.16.244` first).
 - **Layered Complexion / Dirt / Facepaint (`tintAVMData`):**
-  - Stored in `TESNPC::tintAVMData` (`BSTArray<TintEntry>` at `TESNPC + 0x3F0`, `0x28` bytes per layer: category, texture `AVMD`, color, intensity `0.0..1.0`). Adjusting opacity on existing preset layers is a safe in-place float write, while inserting/removing layers requires the engine's `MemoryManager` allocator (`ScrapHeap` / `MemoryManager` RVA verification).
+  - Stored in `TESNPC::tintAVMData` (`BSTArray<TintEntry>` at `TESNPC + 0x3F0`, `0x28` bytes per layer: category, texture `AVMD`, color, intensity `0.0..1.0`). Adjusting opacity on existing preset layers is a safe in-place float write, while inserting/removing layers requires the engine's `MemoryManager` allocator (`ScrapHeap` / `MemoryManager` checks).
 
 ---
 
@@ -91,4 +91,4 @@ Mutations made directly to `TESNPC` (`0x00000007`) in memory only survive `.sfs`
 1. **Phase L1 (Tier 1 + Tier 2 Core — Recommended First Deliverable):**
    - `FO4SF_LooksMenu.swf` + portrait lighting/camera rig in `FO4SF_StartRoomCell` + **Name, Sex, Pronoun, Curated Presets (`CopyAppearance` `68122`), Body Weight Triangle (`+0x350`), Skin Tone (`97400`), Hair, Beard, and Eye Color** + `.sfs` save/reload verification card. Eliminates `ShowRaceMenu` (`NOT OURS`) completely with zero unverified hash-map allocations.
 2. **Phase L2 (Tier 3 Fine Sculpting & Makeup):**
-   - Optional follow-up after RVA verification of the engine's `.tri` `shapeBlendData` and `tintAVMData` mutators on `1.16.244`.
+   - Optional follow-up after an in-game check of the engine's `.tri` `shapeBlendData` and `tintAVMData` mutators on `1.16.244`.

@@ -59,7 +59,7 @@ namespace
 	constexpr std::size_t   kFileRecordFlagsAt = 0x1B8;        // TESFile::recordFlags (0x200 ESL small, 0x400 ESH medium)
 	constexpr std::size_t   kDefaultFileIndexAt = 0x218;
 	constexpr std::size_t   kMaxFiles = 4096;
-	constexpr std::size_t   kDefaultExtraListAt = 0xC8;        // TESObjectREFR::extraList (verified in SetMarkerDiscovered)
+	constexpr std::size_t   kDefaultExtraListAt = 0xC8;        // TESObjectREFR::extraList (checked on the PC)
 	constexpr std::size_t   kDefaultMarkerFlagsAt = 0x18;      // ExtraMapMarker flags dword
 	constexpr std::uint32_t kDefaultMarkerDiscMask = 0x20;     // kDiscovered bit set by SetMarkerDiscovered (REL::ID 118457)
 
