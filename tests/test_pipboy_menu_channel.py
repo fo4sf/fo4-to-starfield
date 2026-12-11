@@ -1,7 +1,7 @@
 """FO4SFPipboyMenu's stage (c), the data channel (FAL-216), as text: the PR #704 plugin keeps every check and refusal
 line of stages (a) and (b) and their 16 ids, stage (c) checks its 16 more ids (13 for the channel, 3 for FAL-246's click
 to quest; only stages (c) to (e) do; stage (d)'s two more ids are tests/test_pipboy_stat_page.py's), the Scaleform
-Value functions against SFSE's own addresses, the RTTI ids by name, and every object before it is used; the
+Value functions from the Address Library only (no raw-address cross-check), the RTTI ids by name, and every object before it is used; the
 instance names the plugin looks for are the ones make_probe_swf.py --channel writes; the ini, README and session
 card agree. No compiler here: the PC build is the compile check."""
 import os
