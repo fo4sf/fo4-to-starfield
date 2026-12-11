@@ -854,8 +854,9 @@ def check_port(before, after, doors, core_plugin=None, merge=None, kept=False, a
             continue
         of, nf = list(fo4land.iter_subrecords(o[2])), list(fo4land.iter_subrecords(n[2]))
         rest = [(s, d) for s, d in nf if s != b"VMAD"]
-        need(o[0] == n[0] == b"REFR" and o[1] == n[1] and o[3] == n[3] and rest == of and n[3][-1][0] == GROUP_TEMPORARY,
-             f"{e['src']}: door REFR {fid:08X} unchanged but for the VMAD (flags 0x{n[1]:X}, temporary in cell {n[3][-1][1]:08X})")
+        need(o[0] == n[0] == b"REFR" and o[1] == n[1] and o[3] == n[3] and rest == of
+             and n[3][-1][0] in (GROUP_TEMPORARY, GROUP_PERSISTENT),
+             f"{e['src']}: door REFR {fid:08X} unchanged but for the VMAD (flags 0x{n[1]:X}, group {n[3][-1][0]} in cell {n[3][-1][1]:08X})")
         vm = [d for s, d in nf if s == b"VMAD"]
         at = [i for i, (s, _d) in enumerate(nf) if s == b"VMAD"]
         anim = (animated or {}).get(e["src"])

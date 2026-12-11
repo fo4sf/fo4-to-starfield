@@ -1093,6 +1093,7 @@ def build(a):
     port = os.path.join(a.out, "port")
     rc, s = run([sys.executable, os.path.join(HERE, "vmad_patch.py"), "port", "--port", raw, "--core", a.core, "--out", port,
                  "--keep-markers", os.path.join(a.base, "doors.json")]
+                + (["--allow-new-doors"] if getattr(a, "allow_new_doors", False) else [])
                 + (["--animated-doors", plugin_manifest] if getattr(a, "animated_doors", False) else []), log, cwd=ROOT)
     steps["doors"] = {"exit": rc, "seconds": s}
     if rc != 0:
@@ -1100,6 +1101,36 @@ def build(a):
     rc, s = run([sys.executable, os.path.join(HERE, "vmad_patch.py"), "check", "--port", raw, "--out", port, "--core", a.core],
                 log, cwd=ROOT)
     steps["doors_check"] = {"exit": rc, "seconds": s}
+
+    # 5b. optional interior NAVM + NAVI/NVMI conversion (off by default to preserve byte-identical legacy builds)
+    if getattr(a, "interior_navmesh", False) and steps["doors_check"]["exit"] == 0:
+        nav_report_path = os.path.join(port, "interior_navmesh.json")
+        nav_cmd = [
+            sys.executable, os.path.join(HERE, "interior_navmesh.py"),
+            "--port", port,
+            "--fo4-esm", os.path.join(a.fo4_data, FO4),
+            "--plugin-name", plugin_esm,
+            "--edid-prefix", edid_prefix,
+            "--out-report", nav_report_path,
+        ]
+        for pname in sorted((sources.get("plugins") or {}).keys(), key=str.casefold):
+            if pname.casefold() == FO4.casefold():
+                continue
+            dlc_p = find_plugin(a.dlc_data, pname)
+            if dlc_p:
+                nav_cmd += ["--extra-esm", dlc_p]
+        rc, s = run(nav_cmd, log, cwd=ROOT)
+        steps["interior_navmesh"] = {"exit": rc, "seconds": s}
+        if rc != 0:
+            return finish_("interior_navmesh failed")
+        if os.path.isfile(nav_report_path):
+            nav_doc = load(nav_report_path)
+            steps["interior_navmesh"].update({
+                "cells_converted": nav_doc.get("cells_converted", 0),
+                "navms_added": nav_doc.get("navms_added", 0),
+                "nvmis_added": nav_doc.get("nvmis_added", 0),
+                "report": os.path.abspath(nav_report_path),
+            })
 
     # 6. compare
     cmp_ = compare(a.base, port, plugin=plugin_esm)
@@ -1795,6 +1826,10 @@ def main(argv=None):
                    help="off by default (IB1): promote FO4 beds and crafting workbenches alongside chairs")
     b.add_argument("--interactive-fidelity", action="store_true",
                    help="off by default (IB1): pass --interactive-fidelity (XLOC, XESP, XLKR, XAPR) to PluginSpike")
+    b.add_argument("--allow-new-doors", action="store_true",
+                   help="forward --allow-new-doors to vmad_patch.py port when --core has newly promoted doors beyond --base")
+    b.add_argument("--interior-navmesh", action="store_true",
+                   help="off by default: convert FO4 interior NAVM + NAVI/NVMI records into the built port plugin")
     ac = sub.add_parser("adopt-core")
     ac.add_argument("--stage", required=True, help="stage directory with passed result.json and port/doors_check.json")
     ac.add_argument("--core", default="", help="optional core directory (defaults to port/doors_check.json 'core')")
