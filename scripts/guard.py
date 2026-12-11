@@ -7,8 +7,8 @@ Engine-internals leak check (D-PIP-34): the public tree must not carry raw execu
 addresses (RVAs, module+offset crash sites, absolute addresses), quoted machine
 instructions, reverse-engineering tool output or names of decompilation projects and
 caches. Address Library ids (REL::ID(n)) are normal modding practice and stay allowed.
-Set FO4SF_LEAK_VALUES to a private JSON list of hex values to also refuse those exact
-values anywhere (the list itself never goes into Git).
+Set FO4SF_LEAK_VALUES to a private JSON list of hex values and private names to also
+refuse those exact values and names anywhere (the list itself never goes into Git).
 """
 import json
 import os
@@ -46,7 +46,8 @@ LEAK_HARD = [
         r"\b(?:v?movs[sd]|movzx|mov|cmp|lea|test|or|and)\s+(?:xmm\d+|[re]?[abcd]x|r\d+[dwb]?|byte|word|dword|qword)\b"
         r"[^\n]{0,24}?\[\s*[re]?(?:[abcd]x|[sd]i|[sb]p|ip|\d+)\s*[+-]\s*(?:0x[0-9a-f]+|\d[0-9a-f]*h?)\s*\]", re.I)),
     ("decomp-tooling", re.compile(
-        r"fnv_decomp|f3_decomp|f4_?decomp|momusdigital|fo4sf-decomp|pc-rung2-re|decomp\.ps1|decomp[-_]cache|ghidra_projects", re.I)),
+        r"\b(?:fnv|fo?3|fo?4|fo4sf|fo76|sf|starfield)[-_]?decomp\b|\bdecomp(?:[-_](?:cache|server|plugin)|\.ps1)\b"
+        r"|\bghidra[-_]projects?\b", re.I)),
     ("decompiled-claim", re.compile(r"decompiled\s+(?:AS3|ActionScript|movies?|C\+\+|exe|executable|binary)"
                                     r"|\b(?:in|from|per) the (?:decompil|disassembl)", re.I)),
 ]
@@ -103,12 +104,17 @@ def normalize_hex(value):
 
 
 def load_leak_values(path=None):
-    """Exact hex values to refuse, from a private JSON list (never committed)."""
+    """Exact hex values ("0x...") and private names (any other entry, matched case-insensitively as a
+    substring) to refuse, from a private JSON list (never committed)."""
     path = path or os.environ.get("FO4SF_LEAK_VALUES")
     if not path or not os.path.isfile(path):
         return set()
     with open(path, encoding="utf-8") as f:
-        return {normalize_hex(v) for v in json.load(f)}
+        entries = json.load(f)
+    return {normalize_hex(v) if v.lower().startswith("0x") else WORD_PREFIX + v.lower() for v in entries}
+
+
+WORD_PREFIX = "word:"
 
 
 HEX_TOKEN = re.compile(r"\b0x([0-9a-f]+)\b", re.I)
@@ -129,6 +135,9 @@ def leak_problems(rel, lines, values=frozenset()):
             kind = "reverse-engineering word; reword or add the file to LEAK_WORD_FILES after review"
         if kind is None and values and any(normalize_hex(m.group(1)) in values for m in HEX_TOKEN.finditer(line)):
             kind = "known address value"
+        if kind is None and values and any(v.startswith(WORD_PREFIX) and v[len(WORD_PREFIX):] in line.lower()
+                                           for v in values):
+            kind = "known private name"
         if kind:
             out.append(f"{rel}:{n}: engine-internals leak ({kind})")
     return out

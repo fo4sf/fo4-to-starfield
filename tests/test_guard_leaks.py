@@ -41,8 +41,9 @@ class LeakKindsTests(unittest.TestCase):
         self.assertCaught("reads it (vmovss xmm0, [r8+0x48])", "instruction-quote")
         self.assertCaught("then `cmp byte ptr [r15+2Eh],0CFh` with r15 = 0", "instruction-quote")
         self.assertCaught("(`movzx eax, byte ptr [r8+9]`, r8 = 0)", "instruction-quote")
-        self.assertCaught("query the fo4sf-decomp server", "decomp-tooling")
+        self.assertCaught("query the sf_decomp server", "decomp-tooling")
         self.assertCaught("results cached in decomp-cache/sf", "decomp-tooling")
+        self.assertCaught("the ghidra_projects folder", "decomp-tooling")
         self.assertCaught("checked in the decompiled AS3: the shell", "decompiled-claim")
         self.assertCaught("as shown in the disassembly listing", "decompiled-claim")
 
@@ -82,6 +83,18 @@ class LeakKindsTests(unittest.TestCase):
         self.assertEqual(values, {"abcde1"})
         self.assertEqual(kinds(line, values=values), ["known address value"])
         self.assertEqual(guard.load_leak_values(os.path.join(ROOT, "no-such-file.json")), set())
+
+    def test_private_names_come_from_the_private_list_only(self):
+        line = "see the acme-research-team notes"
+        self.assertEqual(kinds(line), [])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "values.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(["Acme-Research-Team", "0xabcde1"], f)
+            values = guard.load_leak_values(path)
+        self.assertEqual(kinds(line, values=values), ["known private name"])
+        self.assertEqual(kinds("decomp_fail = Counter()", values=values), [])
+        self.assertEqual(kinds("decomp = zlib.decompress(data)"), [])
 
     def test_reviewed_code_lines_pass_only_in_their_file(self):
         line = "\tconstexpr std::uint32_t kLoadMovieRva = 0x1234567;   // SFSE source value"
