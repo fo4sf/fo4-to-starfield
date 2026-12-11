@@ -449,7 +449,8 @@ class SourceAndContractTests(unittest.TestCase):
     def test_live_engine_discovery_and_papyrus_agreement(self):
         # C++ reads live MAP_MARKER_DATA kDiscovered (0x20 via REL::ID 44761, whose base at +0 is TESFullName@@)
         # and syncs into FO4SF_MapDisc00..13; Papyrus checks IsBitDiscovered(storeIdx)
-        self.assertIn("ExtraDataList.GetExtraMapMarker", self.cpp)
+        self.assertIn('{ "ExtraDataList.GetExtraMapMarker", 44761, {} },', self.cpp)
+        self.assertNotIn("expectedRva", self.cpp)   # Address Library ids only, no raw-address cross-check
         self.assertIn('"TESFullName.RTTI", 843072', self.cpp)
         self.assertIn("IsMapMarkerDataType(emm)", self.cpp)
         self.assertIn("step=map_disc_sync", self.cpp)

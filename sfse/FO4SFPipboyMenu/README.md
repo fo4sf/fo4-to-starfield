@@ -89,7 +89,7 @@ image, and libxse's own lookup must return the same offset.
 | IMenu RTTI type descriptor | 844868 | libxse `RTTI_IMenu` | the three locators point at it |
 | IMenu constructor | 130615 | a public precedent | its first 0x200 bytes load the primary vtable |
 | IMenu scalar deleting destructor | 130616 | a public precedent | primary vtable slot 0x00 |
-| IMenu::LoadMovie | 130618 | a public precedent | slot 0x06, and equal to SFSE 0.2.21's own LoadMovie hook address (`sfse/Hooks_Scaleform.cpp`) |
+| IMenu::LoadMovie | 130618 | a public precedent | slot 0x06 |
 | IMenu::ProcessMessage | 130624 | a public precedent | slot 0x08 |
 | IMenu::IsMovieLoaded | 130619 | a public precedent | slot 0x0A |
 
@@ -141,7 +141,7 @@ thirteen, and the three of the click's section below:
 | ControlMap.Singleton | 938003 | libxse | file + libxse; the object's RTTI before the first read |
 | Main, PlayerCharacter, ControlMap RTTI | 859948, 860819, 867481 | libxse | the type descriptor's name (`.?AV` or `.?AU` + `Main@@`, `PlayerCharacter@@`, `ControlMap@@`) |
 | GFx MovieImpl, GFx AS3 MovieRoot RTTI | 841612, 842209 | libxse | the type descriptor's name (`MovieImpl@GFx@Scaleform@@`, `MovieRoot@AS3@GFx@Scaleform@@`) |
-| GFx Value ObjectAddRef, ObjectRelease, GetMember, SetMember, Invoke | 169745, 169746, 169748, 169749, 169750 | libxse | each equal to SFSE 0.2.21's own 1.16.244 address for the same function (`sfse/ScaleformValue.h` at 48535cc) |
+| GFx Value ObjectAddRef, ObjectRelease, GetMember, SetMember, Invoke | 169745, 169746, 169748, 169749, 169750 | libxse | file + libxse |
 
 Before first use: `Main`, `PlayerCharacter` and `ControlMap` are their types by RTTI at offset 0 (`step=object`), and
 the pointer at movie + 0x18 is a `GFx::AS3::MovieRoot` by RTTI whose slots 0x2E (`CreateObject`), 0x30 (`CreateFunction`) and 0x32
@@ -230,8 +230,8 @@ Where each value comes from, and what is checked before it is used:
 | cell, worldspace | `TESObjectREFR::parentCell`, then `TESObjectCELL::cellWorldspace`; each name through its `TESFullName` (the pool string at +0x08) | `TESObjectCELL` and `TESWorldSpace` by RTTI; `TESFullName`'s offset from the hierarchy, subobject checked. An exterior cell usually has no name: `NO NAME` and its form id, which changes as the player crosses cells |
 | game time | the `GameHour` and `GameDaysPassed` globals, each a float at one offset found in the game | looked up by form id, `Starfield.esm`'s `00000038` and `00000039` (docs/ai/test-queue.md; the PC confirmed them), accepted by their RTTI type `TESGlobal` (at `3eb30d71` an editor-ID check refused both). libxse's value offset +0x40 read `DAYS PASSED -3.5924` at `a156037c`, and the 4-byte slot at +0x28 (`TESForm::formID`, `38000000` and `39000000`) read as an hour and a day of about zero and passed at `6de5559a` (`TIME 00:00 DAY 1`). The game's own GetValue reads a float at **+0x48** (checked on the PC; the object is 0x50 bytes, form type 0x0A at +0x2E; FAL-384), so: +0x48 when the hour is in [0, 24), the days above 0 and below a million, and the hour within three game minutes of the days' fraction; else the first other 4-byte slot of +0x30 to +0x4C that passes; never +0x28. Until one is, `TIME ?` and `DAYS PASSED ?`; the 40 bytes (+0x28 to +0x4F) of both are logged once (`step=page_globals from=0x28 game_hour hex=... floats=... game_days_passed ...`), then `step=page_globals value_at=<offset>` |
 | editor IDs and names | the `BSStringPool` entry (libxse: an 0x18-byte header, then the characters; flag 0x02 at +0x14 points on at +0x08) | `step=page_strings self_test=ok`: our own menu name read back through the same reader first; if it does not read back, no name and no form list is read |
-| the form lookup | the engine's `TESForm::LookupByID` (libxse id 47401), the second call into the game | its address must equal SFSE 0.2.21's `GetFormByNumericID` (`sfse/GameForms.cpp`), else `refuse step=page_ids` and the plugin stays idle; libxse and SFSE both declare it `TESForm* (u32)`. Called on the main thread only, about 8,400 times once at the first open, never again |
-| the data handler's lists (diagnostic only) | `TESDataHandler::formArrays` at +0x70, 0x18 each (libxse and SFSE 0.2.21 agree), which read empty at `5a4e6016` (`refuse step=page_forms list=AVIF reason=array size=0`, PC run 11 Nov) | `TESDataHandler.Singleton` 937572 must equal SFSE 0.2.21's `TESDataHandler::GetSingleton` address (`sfse/GameData.h`); the object is a `TESDataHandler` by RTTI. Only its memory is logged, once: `step=page_form_arrays avif=<3 qwords> glob=<3 qwords> nonzero_count=<n> <index>:<3 qwords>...`, so a later page can use the lists |
+| the form lookup | the engine's `TESForm::LookupByID` (libxse id 47401), the second call into the game | its id from the Address Library (file + libxse, as every id); libxse and SFSE 0.2.21's `GetFormByNumericID` both declare it `TESForm* (u32)`. Called on the main thread only, about 8,400 times once at the first open, never again |
+| the data handler's lists (diagnostic only) | `TESDataHandler::formArrays` at +0x70, 0x18 each (libxse and SFSE 0.2.21 agree), which read empty at `5a4e6016` (`refuse step=page_forms list=AVIF reason=array size=0`, PC run 11 Nov) | `TESDataHandler.Singleton` 937572 from the Address Library (file + libxse); the object is a `TESDataHandler` by RTTI. Only its memory is logged, once: `step=page_form_arrays avif=<3 qwords> glob=<3 qwords> nonzero_count=<n> <index>:<3 qwords>...`, so a later page can use the lists |
 
 The page's checks never stop the plugin: a value that fails prints `?` and its reason is logged once, as
 `step=page_unknown what=<value> reason=...`. `step=page_forms lookup=by_form_id known=<name>:<id>:form=<0|1>:type=<rtti>:
@@ -746,7 +746,7 @@ a gamepad key, the Tab binding.
 ### PASS at (c), `Stage=3` (steps: `docs/spikes/pipboy-channel-bridge-session.md`)
 
 1. Everything in (b), with `stage=3` and `step=ready stage=c`, after `step=load_c flag_sets=0x0,0x8,0x9
-   snapshot_key=0x7a click_call=none` and, before `step=ready`, `step=channel_ids value_functions=sfse_equal
+   snapshot_key=0x7a click_call=none` and, before `step=ready`, `step=channel_ids
    rtti_names=ok`.
 2. **Text field in:** `step=movie_root ... root_type=.?AVMovieRoot@AS3@GFx@Scaleform@@`, then `step=field n=0 root=1
    field=1 set=1 read_back=1 match=yes text="X ... Y ... Z ... CLICKS 0"`, and further `step=field n=<k>` lines with
@@ -767,8 +767,7 @@ a gamepad key, the Tab binding.
 ### PASS at (d), `Stage=4` (the owner's card: `docs/spikes/pipboy-stat-page-owner-card.md`)
 
 1. Everything in (b), with `stage=4` and `step=ready stage=d`, after `step=load_d flag_sets=0x9 snapshot_key=0x7a`
-   and, before `step=ready`, `step=channel_ids value_functions=sfse_equal rtti_names=ok` and `step=page_ids
-   data_handler=sfse_equal lookup_by_id=sfse_equal`; 34 `step=id` lines.
+   and, before `step=ready`, `step=channel_ids rtti_names=ok`; 34 `step=id` lines.
 2. At the first open: `step=page_strings self_test=ok`, `step=page_actor_values ... get_actor_value_slot=0x01`,
    `step=object name=TESDataHandler`, `step=page_form_arrays ...` and `step=page_forms lookup=by_form_id
    known=GameHour:38:form=1:type=.?AVTESGlobal@@:...:used ...`, each of the five `used`; `step=page_globals from=0x28
@@ -791,7 +790,7 @@ a gamepad key, the Tab binding.
    - `step=load_e flag_sets=0x19 pause=0 snapshot_key=0x7a click_call=none` (`flag_sets=0x1b pause=1` with `Pause=1`);
    - six `step=kit_keys` lines and seven `step=page_def` lines;
    - `step=pages pages=7 tabs=5 signature="FO4SF KIT 1 16 STAT,INV,DATA,MAP,RADIO"`;
-   - `step=channel_ids` and `step=page_ids` as at (d), with 34 `step=id` lines.
+   - `step=channel_ids` as at (d), with 34 `step=id` lines.
 2. At the first open:
    - stage (d)'s `step=page_strings self_test=ok`, `step=page_actor_values ... get_actor_value_slot=0x01`,
      `step=page_forms`, `step=page_globals from=0x28 ...` and `step=page_globals value_at=<offset>`;
@@ -856,7 +855,6 @@ menu and the pause menu open.
 | `step=load_movie ... result=0` | (b): the engine's loader did not take our movie | check that the plugin is active and the archive is named after it. Then try the variant with an empty ActionScript 3 document class (the generator gains it then) |
 | the log ends without `step=destroy` after a close, then a crash | the engine freed or used our object differently | collect the crash log; try `KeepAlive=1` if it was 0 |
 | `refuse step=ini snapshot_key=` | (c): `SnapshotKey` above 0xFE or equal to `Key` | fix the ini |
-| `refuse step=channel_ids name=GFx.Value.<f> rva=<r> sfse_rva=<s>` | (c): libxse's id for a Scaleform Value function is not SFSE 0.2.21's address | stop: one of the two is stale for this runtime |
 | `refuse step=channel_ids name=<x>.RTTI type=<t>` | (c): an RTTI id does not name its type | the id is stale: look it up again |
 | `refuse step=object name=<x> ... (its reads stay off)` | (c): a singleton is not its type; that reading logs `?` from then on | report the type the line names |
 | `refuse step=channel what=movie_root ...` or `what=root_slots` | (c): the movie's root is not an ActionScript 3 MovieRoot, or its slots leave the image; no Scaleform call is made for the rest of the session | report the types the line names |
@@ -870,7 +868,6 @@ menu and the pause menu open.
 | `step=dispatch ... queued=0` | (c): the VM did not take the call: the script or the function is unknown to it | check `compile_b0.txt` and that the kit was staged at this head; `Papyrus.0.log` names it |
 | `queued=1` but no `b0 click` in `focc.0.log` | (c): the VM took the call and did not run it, or the probe quest is missing (`b0 refused quest=none`) | collect `Papyrus.0.log` |
 | the game stops at the first click after `step=dispatch` was due | (c): slot 0x2F is not `DispatchStaticCall` on 1.16.244 | remove the dll; report the crash log's module and offset |
-| `refuse step=page_ids name=<TESDataHandler.Singleton or TESForm.LookupByID> rva=<r> sfse_rva=<s>` | (d): a libxse id is not SFSE 0.2.21's address; the plugin stays idle | stop: one of the two is stale for this runtime |
 | `refuse step=page what=strings ...` | (d): our own menu name did not read back through the pool-string reader: no editor ID or name is read, every such line is `?` | report the line (it shows what was read) |
 | `refuse step=page what=actor_value_owner ...` or `what=get_actor_value ... slot0=... target0=... destructor=...` | (d): the player's ActorValueOwner was not found or its slot 0x00 is not the thunk to the destructor; every actor value is `?` | report the line: its slots and targets settle libxse's against SFSE's declaration |
 | `refuse step=object name=TESDataHandler ...` | (d): the data handler is not its type; only the form-list log is skipped | report the line |

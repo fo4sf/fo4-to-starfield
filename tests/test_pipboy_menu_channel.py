@@ -1,7 +1,7 @@
 """FO4SFPipboyMenu's stage (c), the data channel (FAL-216), as text: the PR #704 plugin keeps every check and refusal
 line of stages (a) and (b) and their 16 ids, stage (c) checks its 16 more ids (13 for the channel, 3 for FAL-246's click
 to quest; only stages (c) to (e) do; stage (d)'s two more ids are tests/test_pipboy_stat_page.py's), the Scaleform
-Value functions against SFSE's own addresses, the RTTI ids by name, and every object before it is used; the
+Value functions from the Address Library only (no raw-address cross-check), the RTTI ids by name, and every object before it is used; the
 instance names the plugin looks for are the ones make_probe_swf.py --channel writes; the ini, README and session
 card agree. No compiler here: the PC build is the compile check."""
 import os
@@ -30,7 +30,6 @@ IDS_C = [("Main.Singleton", 883591), ("PlayerCharacter.Singleton", 922868), ("Co
          ("GFx.Value.Invoke", 169750)]
 IDS_VM = [("GameVM.Singleton", 937585), ("GameVM.RTTI", 865426), ("BSScript.Internal.VirtualMachine.RTTI", 870795)]
 IDS_D = [("TESDataHandler.Singleton", 937572), ("TESForm.LookupByID", 47401)]
-SFSE_CHECKED = ["kValueAddRef", "kValueRelease", "kValueGetMember", "kValueSetMember", "kValueInvoke"]
 
 
 def function(text, signature):
@@ -62,11 +61,11 @@ class ChannelPluginTests(unittest.TestCase):
         for name, _ in IDS_C:
             self.assertIn(name.split(".")[-1] if name.startswith("GFx.Value") else name.split(".")[0], self.readme)
 
-    def test_value_functions_equal_sfses_addresses_and_rtti_ids_name_their_types(self):
-        for constant in SFSE_CHECKED:
-            self.assertRegex(self.main, r"\{ " + constant + r", 0x[0-9A-F]+ \}")
-        self.assertIn("`sfse/ScaleformValue.h` at 48535cc", self.readme)
-        self.assertNotRegex(self.readme, r"`0x[0-9A-Fa-f]{6,}`")   # the README names the source, not the addresses
+    def test_ids_come_from_the_address_library_only_and_rtti_ids_name_their_types(self):
+        # no raw-address cross-check: no hard-coded offset to compare an Address Library id against
+        self.assertNotIn("kSfseRvas", self.main)
+        self.assertNotIn("sfse_rva", self.main)
+        self.assertNotRegex(self.main, r"constexpr std::uint32_t k\w*Rva = 0x")
         for constant, tail in (("kMainRtti", "Main@@"), ("kPlayerRtti", "PlayerCharacter@@"),
                                ("kControlMapRtti", "ControlMap@@"), ("kMovieImplRtti", "MovieImpl@GFx@Scaleform@@"),
                                ("kMovieRootRtti", "MovieRoot@AS3@GFx@Scaleform@@"), ("kGameVmRtti", "GameVM@@"),
@@ -74,8 +73,9 @@ class ChannelPluginTests(unittest.TestCase):
             self.assertIn(f'{{ {constant}, "{tail}"sv }}', self.main)
         self.assertIn("std::array<std::pair<std::size_t, std::string_view>, 7> kRttiNames", self.main)
         check = function(self.main, "bool CheckChannelIds()")
-        self.assertIn("if (g_rva[id] != rva) {", check)
+        self.assertNotIn("if (g_rva[id] != rva) {", check)
         self.assertIn("if (!NameIs(name, tail)) {", check)
+        self.assertIn('"step=channel_ids rtti_names=ok"', check)
         self.assertIn('a_name.starts_with(".?AV") || a_name.starts_with(".?AU")', self.main)
 
     def test_nothing_of_the_movie_is_called_before_its_root_is_checked(self):
@@ -124,7 +124,7 @@ class ChannelPluginTests(unittest.TestCase):
                      '!CheckVtable(kVtblPrimary, 0x00, "primary") || '
                      '!CheckVtable(kVtblInput, 0x10, "BSInputEventUser") ||',
                      '!CheckVtable(kVtblSink, 0x50, "BSTEventSink") || !CheckSlots() || !CheckCtor() ||',
-                     "if (g_rva[kLoadMovie] != kLoadMovieRva) {", "if (slot[0x03] != slot[0x04]) {",
+                     "if (slot[0x03] != slot[0x04]) {",
                      "const auto viaLibrary = REL::ID(kIds[i].id).offset();"):
             self.assertIn(line, self.main, line)
         self.assertIn('Refuse("channel_ids"', self.main)

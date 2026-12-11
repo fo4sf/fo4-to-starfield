@@ -36,9 +36,6 @@ namespace
 	constexpr std::size_t   kGetVariableSlot = 0x32;
 	constexpr std::size_t   kDispatchStaticCallSlot = 0x2F;
 	constexpr std::size_t   kGameVmImplAt = 0xE0;
-	constexpr std::uint32_t kDataHandlerRva = 0x5FD9B28;
-	constexpr std::uint32_t kLookupByIdRva = 0x5DE3B0;
-	constexpr std::uint32_t kGetExtraMapMarkerRva = 0x50A840;
 
 	// Default 1.16.244 offsets (all configurable via FO4SFPipboyMenu.ini and verified by RTTI / ChooseGlobalSlot)
 	constexpr std::size_t   kPositionAt = 0x80 + 0x0C;         // OBJ_REFR::location (float x, y, z in Starfield metres)
@@ -150,22 +147,21 @@ namespace
 		const char*      name;
 		std::uint32_t    id;
 		std::string_view rttiTail;
-		std::uint32_t    expectedRva;
 	};
 
 	constexpr std::array<MapIdSpec, kMapIdCount> kMapIds{ {
-		{ "PlayerCharacter.Singleton", 922868, {}, 0 },
-		{ "PlayerCharacter.RTTI", 860819, "PlayerCharacter@@"sv, 0 },
-		{ "GameVM.Singleton", 937585, {}, 0 },
-		{ "GameVM.RTTI", 865426, "GameVM@@"sv, 0 },
-		{ "BSScript.Internal.VirtualMachine.RTTI", 870795, "VirtualMachine@Internal@BSScript@@"sv, 0 },
-		{ "TESDataHandler.Singleton", 937572, {}, kDataHandlerRva },
-		{ "TESForm.LookupByID", 47401, {}, kLookupByIdRva },
-		{ "ExtraDataList.GetExtraMapMarker", 44761, {}, kGetExtraMapMarkerRva },
-		{ "ExtraMapMarker.RTTI", 845517, "ExtraMapMarker@@"sv, 0 },
-		{ "TESFullName.RTTI", 843072, "TESFullName@@"sv, 0 },
-		{ "TESObjectREFR.RTTI", 840386, "TESObjectREFR@@"sv, 0 },
-		{ "TESFile.RTTI", 845789, "TESFile@@"sv, 0 },
+		{ "PlayerCharacter.Singleton", 922868, {} },
+		{ "PlayerCharacter.RTTI", 860819, "PlayerCharacter@@"sv },
+		{ "GameVM.Singleton", 937585, {} },
+		{ "GameVM.RTTI", 865426, "GameVM@@"sv },
+		{ "BSScript.Internal.VirtualMachine.RTTI", 870795, "VirtualMachine@Internal@BSScript@@"sv },
+		{ "TESDataHandler.Singleton", 937572, {} },
+		{ "TESForm.LookupByID", 47401, {} },
+		{ "ExtraDataList.GetExtraMapMarker", 44761, {} },
+		{ "ExtraMapMarker.RTTI", 845517, "ExtraMapMarker@@"sv },
+		{ "TESFullName.RTTI", 843072, "TESFullName@@"sv },
+		{ "TESObjectREFR.RTTI", 840386, "TESObjectREFR@@"sv },
+		{ "TESFile.RTTI", 845789, "TESFile@@"sv },
 	} };
 
 	struct StoreMarker
@@ -593,10 +589,6 @@ namespace
 			const auto viaLib = REL::ID(spec.id).offset();
 			if (viaLib != offset) {
 				return RefuseStep("id", std::format("name={} id={} reason=library_mismatch", spec.name, spec.id));
-			}
-			if (spec.expectedRva != 0 && offset != spec.expectedRva) {
-				return RefuseStep("id", std::format("name={} id={} rva={} expected={}", spec.name, spec.id, Hex(offset),
-					Hex(spec.expectedRva)));
 			}
 			g_rva[i] = offset;
 			if (!spec.rttiTail.empty()) {

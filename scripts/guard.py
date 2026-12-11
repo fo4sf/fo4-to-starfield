@@ -81,16 +81,6 @@ LEAK_WORD_FILES = {
 }
 # Reviewed lines kept on purpose (path -> substrings). Each needs a SCRUB/owner note.
 LEAK_CODE_ALLOW = {
-    # Live start-up cross-checks against public SFSE 0.2.21 source values. Removing them changes the
-    # plugin's refusal behaviour, so they are flagged for the owner instead (D-PIP-34).
-    "sfse/FO4SFPipboyMenu/src/main.cpp": (
-        "kLoadMovieRva = 0x", "kPrecedentCtorRva = 0x", "kDataHandlerRva = 0x", "kLookupByIdRva = 0x",
-        "{ kValueAddRef, 0x", "{ kValueRelease, 0x", "{ kValueGetMember, 0x", "{ kValueSetMember, 0x",
-        "{ kValueInvoke, 0x",
-    ),
-    "sfse/FO4SFPipboyMenu/src/pipboy_map.cpp": (
-        "kDataHandlerRva = 0x", "kLookupByIdRva = 0x", "kGetExtraMapMarkerRva = 0x",
-    ),
     # Synthetic fixtures: the default x64 image base, and the minidump reader's module+offset output format.
     "tests/sfse_border_scan_test.cpp": ("rbase = 0x140001000, dbase = 0x140100000",),
     "tests/test_recon_console.py": ("BASE = 0x140000000",),

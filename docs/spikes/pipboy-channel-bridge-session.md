@@ -195,7 +195,7 @@ session. Compare with the receipts.
 ## 6. What passes, and each test's control
 
 **Load (all three logs).** `FO4SFPipboyMenu.log`: `step=load ... stage=3`, `step=load_c flag_sets=0x0,0x8,0x9
-snapshot_key=0x7a click_call=none`, 32 `step=id` lines, `step=channel_ids value_functions=sfse_equal rtti_names=ok`,
+snapshot_key=0x7a click_call=none`, 32 `step=id` lines, `step=channel_ids rtti_names=ok`,
 `step=ready stage=c ... locator=<rva>`, `step=register result=ok`, `step=key_thread ... snapshot_key=0x7a`, and at each
 open `step=create ... vtables=engine rtti=engine ... set=<i>`. `FOCCPing.log`: `FOCCPing v0.3.0.0`, 14 `step=id` lines,
 `step=rtti vtable=NativeFunctionBase offset=0x0 slots=0x06,0x0F,0x10,0x14,0x15 match`, `listening for PostDataLoad;

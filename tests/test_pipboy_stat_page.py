@@ -230,21 +230,18 @@ class PagePluginTests(unittest.TestCase):
         self.assertIn("a_text.substr(0, kPageColumns)", page_text)
         self.assertIn("kPageChars.find(up) != std::string_view::npos ? up : '?'", page_text)
 
-    def test_two_new_ids_checked_against_sfse_and_only_at_stage_d(self):
-        self.assertIn('{ "TESDataHandler.Singleton", 937572, "libxse, equal to SFSE\'s" },', self.main)
-        self.assertIn('{ "TESForm.LookupByID", 47401, "libxse, equal to SFSE\'s" },', self.main)
+    def test_two_new_ids_from_the_address_library_and_only_at_stage_d(self):
+        self.assertIn('{ "TESDataHandler.Singleton", 937572, "libxse" },', self.main)
+        self.assertIn('{ "TESForm.LookupByID", 47401, "libxse" },', self.main)
         self.assertIn("kDataHandlerSingleton = kIdCountC,\n\t\tkLookupById,\n\t\tkIdCount", self.main)
-        self.assertRegex(self.main, r"constexpr std::uint32_t kLookupByIdRva = 0x[0-9A-F]+;")
         self.assertIn("kIdCountC,", self.main)
         self.assertIn("kDataHandlerSingleton = kIdCountC,", self.main)
         self.assertIn("std::size_t IdCount() { return g_stage >= 4 ? kIdCount : ChannelIdsNeeded() ? kIdCountC : kIdCountB; }",
                       self.main)
-        self.assertRegex(self.main, r"constexpr std::uint32_t kDataHandlerRva = 0x[0-9A-F]+;")
-        check = function(self.main, "bool CheckPageIds()")
-        self.assertIn("std::pair{ kDataHandlerSingleton, kDataHandlerRva }, std::pair{ kLookupById, kLookupByIdRva }", check)
-        self.assertIn("if (g_rva[id] != rva) {", check)
-        self.assertIn('return Refuse("page_ids"', check)
-        self.assertIn("(ChannelIdsNeeded() && !CheckChannelIds()) || (g_stage >= 4 && !CheckPageIds())", self.main)
+        # no raw-address cross-check against hard-coded offsets: the Address Library is the only source
+        for gone in ("kDataHandlerRva", "kLookupByIdRva", "CheckPageIds", "expectedRva", "sfse_rva"):
+            self.assertNotIn(gone, self.main)
+        self.assertIn("(ChannelIdsNeeded() && !CheckChannelIds())) {", self.main)
         # libxse and SFSE 0.2.21 agree on the list layout and the two types
         for line in ("constexpr std::size_t   kFormArraysAt = 0x70;", "constexpr std::size_t   kFormArrayBytes = 0x18;",
                      "constexpr std::size_t   kGlobType = 0x0A;", "constexpr std::size_t   kAvifType = 0x6D;"):
@@ -361,7 +358,8 @@ class PagePluginTests(unittest.TestCase):
         self.assertIn("if (g_stage < 1 || g_stage > 5) {", self.main)                 # (e), FAL-301
         self.assertIn("### PASS at (d), `Stage=4`", self.readme)
         self.assertIn("## Stage (d): the STAT page (FAL-272)", self.readme)
-        for line in ("refuse step=page_ids", "refuse step=page what=strings", "what=get_actor_value",
+        self.assertNotIn("step=page_ids", self.readme)
+        for line in ("refuse step=page what=strings", "what=get_actor_value",
                      "step=page_unknown what=", "step=page ... fields=0/8"):
             self.assertIn(line, self.readme, line)
         self.assertIn(f"{16 + 16 + 2} `step=id` lines", self.readme)

@@ -97,11 +97,16 @@ class LeakKindsTests(unittest.TestCase):
         self.assertEqual(kinds("decomp = zlib.decompress(data)"), [])
 
     def test_reviewed_code_lines_pass_only_in_their_file(self):
-        line = "\tconstexpr std::uint32_t kLoadMovieRva = 0x1234567;   // SFSE source value"
-        self.assertEqual(kinds(line, "sfse/FO4SFPipboyMenu/src/main.cpp"), [])
-        self.assertEqual(kinds(line, "sfse/OtherPlugin/src/main.cpp"), ["rva-constant"])
-        # the allowance covers the reviewed constant, not the rest of the file
-        self.assertEqual(kinds("// read at RVA 0x1234567", "sfse/FO4SFPipboyMenu/src/main.cpp"), ["rva-hex"])
+        line = "BASE = 0x140000000"
+        self.assertEqual(kinds(line, "tests/test_recon_console.py"), [])
+        self.assertNotEqual(kinds(line, "tests/test_other.py"), [])
+        # the allowance covers the reviewed line, not the rest of the file
+        self.assertEqual(kinds("// read at RVA 0x1234567", "tests/test_recon_console.py"), ["rva-hex"])
+        # the plugin's raw-address cross-checks are gone (D-PIP-34): no allowance is left for its sources
+        for rel in ("sfse/FO4SFPipboyMenu/src/main.cpp", "sfse/FO4SFPipboyMenu/src/pipboy_map.cpp"):
+            self.assertNotIn(rel, guard.LEAK_CODE_ALLOW)
+        self.assertEqual(kinds("\tconstexpr std::uint32_t kLoadMovieRva = 0x1234567;", "sfse/FO4SFPipboyMenu/src/main.cpp"),
+                         ["rva-constant"])
 
     def test_code_files_are_scanned(self):
         for ext in (".cpp", ".h", ".hpp", ".ini", ".psc", ".md", ".py"):
