@@ -16,7 +16,7 @@ set of in-game screenshots: they show Bethesda-owned visuals and are excluded fr
 [What comes next](#what-comes-after-this-stage) · [Pictures](#see-the-work) · [How it works](#how-it-works) ·
 [Roadmap](docs/ROADMAP.md) · [Journal](docs/JOURNAL.md) · [Docs index](docs/README.md)
 
-**Where it stands (10 Dec 2026):** the Commonwealth exterior, 16 interiors, a new game from Vault 111 and a cut-down
+**Where it stands (12 Dec 2026):** the Commonwealth exterior, 16 interiors, a new game from Vault 111 and a cut-down
 first mission have run in Starfield on the owner's test PC (seen in game, first in October 2026). On 22 Nov a new game
 ran through the vault, the lift and Concord to a completed short first mission with no crash, and that build is on main
 ([#849](https://github.com/fo4sf/fo4-to-starfield/pull/849), [#850](https://github.com/fo4sf/fo4-to-starfield/pull/850)).
@@ -24,7 +24,11 @@ On 5 Dec the owner set the order of work: finish the Pip-Boy, then the Vault 111
 the Concord mission, then weapons, mission testing and the core. Since late November most work is in draft pull requests
 or in local test builds on the game PC that are not yet in this repository: an exit lift that lands every time (seen in
 game, 2 Dec) and a Pip-Boy on the wrist at Fallout 4's size with a moving arm (seen in game, 6 Dec), whose glass is still
-too grey. Nothing has been merged to main since 26 Nov.
+too grey. No playable build has merged since 26 Nov. Main has since taken this page
+([#877](https://github.com/fo4sf/fo4-to-starfield/pull/877)), a public wording pass
+([#878](https://github.com/fo4sf/fo4-to-starfield/pull/878)) and a Pip-Boy plugin change that keeps Address Library
+ids and drops the raw-address checks ([#879](https://github.com/fo4sf/fo4-to-starfield/pull/879), **offline tests
+only**; the in-game load check is still to come).
 
 Every status on this page carries one of three labels: **seen in game** (on the owner's test PC, with the date),
 **offline tests only** (code and tests, nothing run in the game yet) or **not started**. Dates are UTC.
@@ -53,9 +57,10 @@ Newest first.
   the arm still drops. Local test build, not yet in this repository.
 - **3 and 5 Dec 2026: port first, and a new order of work (the owner).** A system is now moved over from Fallout 4 as it
   is and then wired to what Starfield has, one system per test. The order: the Pip-Boy, the Vault 111 exit, power armor
-  leading into the Concord mission, weapons, mission testing, then the core. A first power armor port test is built
-  (**offline tests only**) and waits its turn. Gemini runs studies whose reports stay private; Grok checks code offline
-  and posts on [#32](https://github.com/fo4sf/fo4-to-starfield/issues/32).
+  leading into the Concord mission, weapons, mission testing, then the core. A first power armor port of Fallout 4's
+  own suit is not in this repository. What is on main is the 11 Nov script that puts a stand-in suit on from a chair,
+  and it stays off unless its test flag is set. Gemini runs studies whose reports stay private; Grok checks code
+  offline and posts on [#32](https://github.com/fo4sf/fo4-to-starfield/issues/32).
 - **29 Nov to 3 Dec 2026: the Vault 111 lift lands every time.** The exit lock after a reload was traced to the marker
   the lift sends the player to; a marker that nothing else holds lands 3 of 3
   ([#875](https://github.com/fo4sf/fo4-to-starfield/pull/875), draft). A later build brings the surface cog
