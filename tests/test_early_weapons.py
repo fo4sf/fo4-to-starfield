@@ -182,6 +182,38 @@ class EarlyWeaponsPipelineTests(unittest.TestCase):
         self.assertEqual(rs.returncode, 0, rs.stdout + "\n" + rs.stderr)
         self.assertIn("WeaponsEarly selftest: ok", rs.stdout)
 
+    def test_installer_and_restore_script_generators_enforce_guards_and_omit_loose_sounds(self) -> None:
+        inst_ps1 = sew.render_install_weapons_ps1(
+            esm_sha256="A" * 64,
+            esm_size=163376,
+            main_ba2_sha256="B" * 64,
+            main_ba2_size=1361511,
+            tex_ba2_sha256="C" * 64,
+            tex_ba2_size=103780176,
+        )
+        rest_ps1 = sew.render_restore_weapons_ps1()
+
+        for label, script_txt in (("install-weapons.ps1", inst_ps1), ("restore-weapons.ps1", rest_ps1)):
+            self.assertIn("Test-StopControl", script_txt, label)
+            self.assertIn("^(STOP|GUARDIAN|OWNER-IDLE|RECOVERY)", script_txt, label)
+            self.assertIn("testqueue.STOP", script_txt, label)
+            self.assertIn("GAME.STOP", script_txt, label)
+            self.assertIn("Get-WrittenDrives", script_txt, label)
+            self.assertIn("$MinFreeGiB = 26.0", script_txt, label)
+            self.assertIn("Invoke-BaselineCheck", script_txt, label)
+            self.assertIn("[switch]$WhatIf", script_txt, label)
+            self.assertIn("'status'", script_txt, label)
+            for forbidden in ("IncludePrivateSounds", "Data\\sound", "Data/sound", ".wav", "Remove-Item", "[IO.File]::Delete"):
+                self.assertNotIn(forbidden, script_txt, f"{label} must not contain {forbidden}")
+
+        self.assertIn("Invoke-BaselineCheck -phase $(if ($isReinstall)", inst_ps1)
+        self.assertIn("Invoke-BaselineCheck -phase 'post-install'", inst_ps1)
+        self.assertIn("Edit-PluginsTxtInPlace", inst_ps1)
+        self.assertIn("Plugins.txt.baseline-pinned", inst_ps1)
+        self.assertIn("Invoke-BaselineCheck -phase 'pre-restore'", rest_ps1)
+        self.assertIn("Invoke-BaselineCheck -phase 'post-restore'", rest_ps1)
+        self.assertIn("-FullCheck", rest_ps1)
+
     def test_hygiene_no_local_paths_or_raw_addresses(self) -> None:
         for p in (
             REPO_ROOT / "scripts" / "weapons" / "stage_early_weapons.py",
