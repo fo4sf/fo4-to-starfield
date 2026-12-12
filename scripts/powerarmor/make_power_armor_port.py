@@ -146,24 +146,30 @@ def render_install_ps1(
 # Defaults to ADD-ONLY FO4SFPowerArmorPort.esm (0 Starfield overrides, D-RULE-12 change 3 compliant).
 # Companion 4-DFOB override patch FO4SFPowerArmorDFOBPatch.esm is BLOCKED ON OWNER YES (D-RULE-12 change 3)
 # and is ONLY installed when BOTH -IncludeDfobOverride AND -OwnerYesDfob are passed explicitly.
+# Dynamic written-drive 26.0 GiB floor check (DataDir, BackupDir, PluginsTxt).
+# In-place Plugins.txt edit + pinned initial baseline backup for multi-install safe restore.
 # Deletes nothing. Undo with restore-pa.ps1 (move-only).
 param(
     [switch]$WhatIf,
     [switch]$IncludeDfobOverride,
     [switch]$OwnerYesDfob,
     [string]$GameDir = 'D:\\SteamLibrary\\steamapps\\common\\Starfield',
+    [string]$DataDir = '',
+    [string]$BackupDir = '{work_dir}',
+    [string]$PluginsTxt = '',
+    [string]$StageDir = '{stage_dir}',
     [string]$Baseline = 'D:\\FO4SF-Owner-Tests\\review-20261128\\baseline\\installed-2i-r3-baseline.json',
     [string]$BaselineTool = 'D:\\FO4SF-Owner-Tests\\tools\\baseline.ps1',
+    [string]$StopDir = '',
     [string]$Py = (Join-Path $env:LOCALAPPDATA 'Python\\pythoncore-3.14-64\\python.exe')
 )
 $ErrorActionPreference = 'Stop'
 
-$stage = '{stage_dir}'
-$work = '{work_dir}'
-$data = Join-Path $GameDir 'Data'
-$pt = Join-Path $env:LOCALAPPDATA 'Starfield\\Plugins.txt'
-$ptBak = Join-Path $work 'Plugins.txt.before-pa-port'
-$stopDir = Join-Path $env:USERPROFILE 'Desktop\\codehell'
+if (-not $DataDir) {{ $DataDir = Join-Path $GameDir 'Data' }}
+if (-not $PluginsTxt) {{ $PluginsTxt = Join-Path $env:LOCALAPPDATA 'Starfield\\Plugins.txt' }}
+if (-not $StopDir) {{ $StopDir = Join-Path $env:USERPROFILE 'Desktop\\codehell' }}
+
+$ptBaselineBak = Join-Path $BackupDir 'Plugins.txt.baseline-before-pa-port'
 $minFreeGiB = 26.0
 
 $esmPort = '{port_spec.PORT_PLUGIN}'
@@ -171,6 +177,7 @@ $esmDfob = '{port_spec.DFOB_PLUGIN}'
 $ba2Main = '{port_spec.PORT_MAIN_BA2}'
 $ba2Tex  = '{port_spec.PORT_TEX_BA2}'
 
+$allPaNames = @($esmPort, $esmDfob, $ba2Main, $ba2Tex)
 $files = @(
     @{{ name = $esmPort; sha = '{hashes[port_spec.PORT_PLUGIN].upper()}' }},
     @{{ name = $ba2Main; sha = '{hashes[port_spec.PORT_MAIN_BA2].upper()}' }},
@@ -189,90 +196,169 @@ if ($IncludeDfobOverride) {{
 
 function Sha([string]$p) {{ return (Get-FileHash -Algorithm SHA256 -LiteralPath $p).Hash.ToUpperInvariant() }}
 function Stamp {{ return (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ') }}
-function ActiveList {{ return @(Get-Content -LiteralPath $pt | Where-Object {{ $_ -match '^\\*' }} | ForEach-Object {{ $_.Substring(1).Trim() }}) }}
+function ActiveList([string]$path) {{ return @(Get-Content -LiteralPath $path | Where-Object {{ $_ -match '^\\*' }} | ForEach-Object {{ $_.Substring(1).Trim() }}) }}
 function StopControl {{
-    $l = @((Join-Path $env:LOCALAPPDATA 'fo4-ai-team\\state\\testqueue.STOP'), (Join-Path $stopDir 'pc-test-inbox\\GAME.STOP'))
-    if (Test-Path -LiteralPath $stopDir -PathType Container) {{
-        $l += @(Get-ChildItem -LiteralPath $stopDir -File | Where-Object {{ $_.Name -match '^(STOP|GUARDIAN|OWNER-IDLE|RECOVERY)' }} | ForEach-Object {{ $_.FullName }})
+    $l = @((Join-Path $env:LOCALAPPDATA 'fo4-ai-team\\state\\testqueue.STOP'), (Join-Path $StopDir 'pc-test-inbox\\GAME.STOP'))
+    if (Test-Path -LiteralPath $StopDir -PathType Container) {{
+        $l += @(Get-ChildItem -LiteralPath $StopDir -File | Where-Object {{ $_.Name -match '^(STOP|GUARDIAN|OWNER-IDLE|RECOVERY)' }} | ForEach-Object {{ $_.FullName }})
     }}
     foreach ($s in $l) {{ if ($s -and (Test-Path -LiteralPath $s)) {{ return $s }} }}
     return $null
 }}
+function Get-WrittenDrives([string[]]$paths) {{
+    $drives = New-Object System.Collections.Generic.List[string]
+    foreach ($p in $paths) {{
+        if (-not $p) {{ continue }}
+        $root = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($p))
+        if ($root -match '^([A-Za-z]):') {{
+            $d = $Matches[1].ToUpperInvariant()
+            if (-not $drives.Contains($d)) {{ $drives.Add($d) }}
+        }}
+    }}
+    return @($drives)
+}}
+function Test-OnlyExpectedPaDrift([string[]]$lines) {{
+    $unexpected = @()
+    foreach ($ln in $lines) {{
+        if ($ln -notmatch '^FAIL\\s+(.+)$') {{ continue }}
+        $msg = $Matches[1]
+        if ($msg -match '^active plugin list or order changed') {{ continue }}
+        $isPaNew = $false
+        foreach ($n in $allPaNames) {{
+            if ($msg -like ('new file not in the baseline: *' + $n)) {{ $isPaNew = $true; break }}
+        }}
+        if (-not $isPaNew) {{ $unexpected += $ln }}
+    }}
+    return @($unexpected)
+}}
 
 "install-pa.ps1$(if ($WhatIf) {{ ' -WhatIf (dry-run, nothing changed)' }})$(if ($IncludeDfobOverride) {{ ' [WITH 4-DFOB PATCH - OWNER YES CONFIRMED]' }} else {{ ' [ADD-ONLY MODE - 0 OVERRIDES]' }})"
 
-# 1. Process, STOP control, and 26 GiB disk floor checks
+# 1. Process, STOP/GUARDIAN/OWNER-IDLE, and dynamic written-drive 26.0 GiB floor checks
 if (Get-Process Starfield, sfse_loader, CreationKit, Archive2 -ErrorAction SilentlyContinue) {{ 'REFUSED: Starfield or a modding tool is running'; exit 3 }}
 $stop = StopControl
 if ($stop) {{ "REFUSED: STOP control present: $stop"; exit 1 }}
-foreach ($drv in @('C', 'D')) {{
+$writtenDrives = Get-WrittenDrives @($DataDir, $BackupDir, $PluginsTxt)
+foreach ($drv in $writtenDrives) {{
     $freeGiB = [math]::Round((Get-PSDrive $drv).Free / 1GB, 2)
-    if ($freeGiB -lt $minFreeGiB) {{ "REFUSED: Drive ${{drv}}: has ${{freeGiB}} GiB free (< ${{minFreeGiB}} GiB floor)"; exit 1 }}
-    "disk floor ok: ${{drv}}: ${{freeGiB}} GiB free (>= ${{minFreeGiB}} GiB)"
+    if ($freeGiB -lt $minFreeGiB) {{ "REFUSED: Written drive ${{drv}}: has ${{freeGiB}} GiB free (< ${{minFreeGiB}} GiB floor)"; exit 1 }}
+    "written-drive floor ok: ${{drv}}: ${{freeGiB}} GiB free (>= ${{minFreeGiB}} GiB)"
 }}
 
 # 2. Verify staged file hashes
 foreach ($f in $files) {{
-    $p = Join-Path $stage $f.name
+    $p = Join-Path $StageDir $f.name
     if (-not (Test-Path -LiteralPath $p -PathType Leaf)) {{ "REFUSED: missing staged file $p"; exit 1 }}
     $h = Sha $p
     if ($h -ne $f.sha) {{ "REFUSED: $p sha256 $h != expected $($f.sha)"; exit 1 }}
     "stage file ok: $($f.name) sha256 $h"
 }}
 
-if (-not (Test-Path -LiteralPath $pt -PathType Leaf)) {{ "REFUSED: $pt not found"; exit 1 }}
-$before = ActiveList
+if (-not (Test-Path -LiteralPath $PluginsTxt -PathType Leaf)) {{ "REFUSED: $PluginsTxt not found"; exit 1 }}
+$before = ActiveList $PluginsTxt
 "Plugins.txt ok: $($before.Count) active plugins, last=$($before[$before.Count - 1])"
 
+$hasPinnedBak = Test-Path -LiteralPath $ptBaselineBak -PathType Leaf
 if ($WhatIf) {{
     'WHATIF: bridge hold on FO4SFBridge.esm stays untouched (neither exp_install.py nor plugin_toggle.py is called)'
-    foreach ($f in $files) {{ "WHATIF: would copy $(Join-Path $stage $f.name) -> $(Join-Path $data $f.name)" }}
-    "WHATIF: would back up $pt -> $ptBak and append [$($pluginsToAppend -join ', ')] LAST"
+    foreach ($f in $files) {{ "WHATIF: would copy $(Join-Path $StageDir $f.name) -> $(Join-Path $DataDir $f.name)" }}
+    if ($hasPinnedBak) {{
+        "WHATIF: pinned initial baseline backup already exists at $ptBaselineBak (would preserve untouched for multi-install safe restore)"
+    }} else {{
+        "WHATIF: would pin initial baseline backup $PluginsTxt -> $ptBaselineBak"
+    }}
+    "WHATIF: would edit $PluginsTxt in-place to ensure [$($pluginsToAppend -join ', ')] are appended LAST"
+    "WHATIF: would run $BaselineTool -Do check BEFORE and AFTER install"
     'WHATIF DONE'
     exit 0
 }}
 
-foreach ($f in $files) {{
-    if (Test-Path -LiteralPath (Join-Path $data $f.name)) {{ "REFUSED: Data already holds $($f.name) (run restore-pa.ps1 first)"; exit 1 }}
+# 3. Pre-install baseline.ps1 -Do check (D-RULE-12.3)
+$stamp = Stamp
+New-Item -ItemType Directory -Force $BackupDir | Out-Null
+$blPre = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $BaselineTool -Do check -Baseline $Baseline -Game $GameDir -PluginsTxt $PluginsTxt -Py $Py 2>&1 | ForEach-Object {{ "$_" }})
+[IO.File]::WriteAllLines((Join-Path $BackupDir ('baseline-before-install-' + $stamp + '.txt')), [string[]]$blPre)
+$blPre | Select-Object -Last 2
+if (-not $hasPinnedBak) {{
+    if (-not ($blPre | Where-Object {{ $_ -match '^RESULT: PASS' }})) {{
+        'REFUSED: pre-install baseline check did not print RESULT: PASS on initial install'
+        exit 1
+    }}
+}} else {{
+    $unexpPre = Test-OnlyExpectedPaDrift $blPre
+    if ($unexpPre.Count -gt 0) {{
+        "REFUSED: pre-install baseline check found unexpected non-PA drift before re-install: $($unexpPre -join '; ')"
+        exit 1
+    }}
+    'pre-install baseline ok (re-install mode: pinned initial baseline backup preserved; only PA files differ)'
 }}
-if (Test-Path -LiteralPath $ptBak) {{ "REFUSED: $ptBak already exists (run restore-pa.ps1 first)"; exit 1 }}
 
-$blOut = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $BaselineTool -Do check -Baseline $Baseline -Py $Py 2>&1 | ForEach-Object {{ "$_" }})
-$blOut | Select-Object -Last 2
-if (-not ($blOut | Where-Object {{ $_ -match '^RESULT: PASS' }})) {{ 'REFUSED: pre-install baseline check did not print RESULT: PASS'; exit 1 }}
+# 4. Pin initial Plugins.txt backup once (NEVER overwrite on multi-install!)
+$bytes = [IO.File]::ReadAllBytes($PluginsTxt)
+$shaPtBefore = Sha $PluginsTxt
+if (-not $hasPinnedBak) {{
+    [IO.File]::WriteAllBytes($ptBaselineBak, $bytes)
+    if ((Sha $ptBaselineBak) -ne $shaPtBefore) {{ 'FAILED: Plugins.txt pinned baseline backup mismatch'; exit 2 }}
+    "pinned initial baseline backup: $ptBaselineBak"
+}} else {{
+    $reBak = Join-Path $BackupDir ('Plugins.txt.before-reinstall-' + $stamp)
+    [IO.File]::WriteAllBytes($reBak, $bytes)
+    "preserved pinned baseline backup $ptBaselineBak (saved pre-reinstall copy $reBak)"
+}}
 
-New-Item -ItemType Directory -Force $work | Out-Null
-$bytes = [IO.File]::ReadAllBytes($pt)
-[IO.File]::WriteAllBytes($ptBak, $bytes)
-$shaPtBefore = Sha $pt
-if ((Sha $ptBak) -ne $shaPtBefore) {{ 'FAILED: Plugins.txt byte backup mismatch'; exit 2 }}
-
+# 5. Copy staged files (move-only replacement if already present on re-install)
+$replacedDir = Join-Path $BackupDir ('replaced-' + $stamp)
 foreach ($f in $files) {{
-    $dst = Join-Path $data $f.name
-    Copy-Item -LiteralPath (Join-Path $stage $f.name) -Destination $dst
+    $dst = Join-Path $DataDir $f.name
+    if (Test-Path -LiteralPath $dst -PathType Leaf) {{
+        New-Item -ItemType Directory -Force $replacedDir | Out-Null
+        Move-Item -LiteralPath $dst -Destination (Join-Path $replacedDir $f.name)
+    }}
+    Copy-Item -LiteralPath (Join-Path $StageDir $f.name) -Destination $dst
     if ((Sha $dst) -ne $f.sha) {{ "FAILED: $dst hash mismatch after copy (run restore-pa.ps1)"; exit 2 }}
     "copied: $dst"
 }}
 
+# 6. In-place Plugins.txt edit (append ONLY missing PA plugin lines LAST; preserve all existing lines byte-for-byte)
 $text = [Text.Encoding]::ASCII.GetString($bytes)
 $eol = if ($text.Contains("`r`n")) {{ "`r`n" }} else {{ "`n" }}
-$endsEol = ($bytes.Length -gt 0 -and $bytes[$bytes.Length - 1] -eq 10)
-$add = if ($endsEol) {{ '' }} else {{ $eol }}
-$add += ($pluginsToAppend -join $eol)
-if ($endsEol) {{ $add += $eol }}
-$ab = [Text.Encoding]::ASCII.GetBytes($add)
-$nb = New-Object byte[] ($bytes.Length + $ab.Length)
-[Array]::Copy($bytes, 0, $nb, 0, $bytes.Length)
-[Array]::Copy($ab, 0, $nb, $bytes.Length, $ab.Length)
-[IO.File]::WriteAllBytes($pt, $nb)
+$existingActive = @{{}}
+foreach ($a in (ActiveList $PluginsTxt)) {{ $existingActive[$a.ToLowerInvariant()] = $true }}
+$missingLines = @()
+foreach ($entry in $pluginsToAppend) {{
+    $bare = $entry.TrimStart('*').Trim().ToLowerInvariant()
+    if (-not $existingActive.ContainsKey($bare)) {{ $missingLines += $entry }}
+}}
+if ($missingLines.Count -gt 0) {{
+    $endsEol = ($bytes.Length -gt 0 -and $bytes[$bytes.Length - 1] -eq 10)
+    $add = if ($endsEol) {{ '' }} else {{ $eol }}
+    $add += ($missingLines -join $eol)
+    if ($endsEol) {{ $add += $eol }}
+    $ab = [Text.Encoding]::ASCII.GetBytes($add)
+    $nb = New-Object byte[] ($bytes.Length + $ab.Length)
+    [Array]::Copy($bytes, 0, $nb, 0, $bytes.Length)
+    [Array]::Copy($ab, 0, $nb, $bytes.Length, $ab.Length)
+    [IO.File]::WriteAllBytes($PluginsTxt, $nb)
+}}
+
+# 7. Post-install baseline.ps1 -Do check (verify ZERO non-PA baseline files modified or missing)
+$blPost = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $BaselineTool -Do check -Baseline $Baseline -Game $GameDir -PluginsTxt $PluginsTxt -Py $Py 2>&1 | ForEach-Object {{ "$_" }})
+[IO.File]::WriteAllLines((Join-Path $BackupDir ('baseline-after-install-' + $stamp + '.txt')), [string[]]$blPost)
+$unexpPost = Test-OnlyExpectedPaDrift $blPost
+if ($unexpPost.Count -gt 0) {{
+    "FAILED: post-install baseline check reported unexpected non-PA drift: $($unexpPost -join '; ')"
+    exit 2
+}}
+'post-install baseline check ok: 0 non-PA baseline files modified or missing'
 
 $rec = [ordered]@{{
-    kind = 'pa-port-phase3'; stamp = (Stamp); include_dfob = [bool]$IncludeDfobOverride
-    files = $files; plugins_appended = $pluginsToAppend; plugins_txt_sha256_before = $shaPtBefore
-    plugins_txt_sha256_after = (Sha $pt); byte_copy = $ptBak; baseline = $Baseline
+    kind = 'pa-port-phase3'; stamp = $stamp; include_dfob = [bool]$IncludeDfobOverride
+    files = $files; plugins_appended = $pluginsToAppend; plugins_newly_added = $missingLines
+    plugins_txt_sha256_before = $shaPtBefore; plugins_txt_sha256_after = (Sha $PluginsTxt)
+    pinned_baseline_backup = $ptBaselineBak; baseline = $Baseline; written_drives = $writtenDrives
 }}
-[IO.File]::WriteAllText((Join-Path $work 'install-pa.json'), ($rec | ConvertTo-Json -Depth 4))
-'INSTALLED: Phase 3 Power Armor Port staged files copied and appended LAST to Plugins.txt.'
+[IO.File]::WriteAllText((Join-Path $BackupDir 'install-pa.json'), ($rec | ConvertTo-Json -Depth 4))
+'INSTALLED: Phase 3 Power Armor Port staged files copied and edited in-place at end of Plugins.txt.'
 exit 0
 """
 
@@ -285,22 +371,28 @@ def render_restore_ps1(
     hdr = _code_header(private_header_text)
     return f"""{hdr}# Move-only rollback for Phase 3 Port-First Power Armor (check.md A3).
 # ZERO deletes anywhere: moves every installed PA port file to {removed_root}\\<stamp>\\,
-# writes Plugins.txt back byte-for-byte from backup, and verifies baseline check prints RESULT: PASS.
+# restores Plugins.txt byte-for-byte from the pinned initial baseline backup,
+# checks dynamic written-drive 26.0 GiB floor, and runs baseline.ps1 -Do check BEFORE and AFTER restore.
 param(
     [switch]$WhatIf,
     [string]$GameDir = 'D:\\SteamLibrary\\steamapps\\common\\Starfield',
+    [string]$DataDir = '',
+    [string]$BackupDir = '{work_dir}',
+    [string]$RemovedRoot = '{removed_root}',
+    [string]$PluginsTxt = '',
     [string]$Baseline = 'D:\\FO4SF-Owner-Tests\\review-20261128\\baseline\\installed-2i-r3-baseline.json',
     [string]$BaselineTool = 'D:\\FO4SF-Owner-Tests\\tools\\baseline.ps1',
+    [string]$StopDir = '',
     [string]$Py = (Join-Path $env:LOCALAPPDATA 'Python\\pythoncore-3.14-64\\python.exe')
 )
 $ErrorActionPreference = 'Stop'
 
-$work = '{work_dir}'
-$removedRoot = '{removed_root}'
-$data = Join-Path $GameDir 'Data'
-$pt = Join-Path $env:LOCALAPPDATA 'Starfield\\Plugins.txt'
-$ptBak = Join-Path $work 'Plugins.txt.before-pa-port'
-$stopDir = Join-Path $env:USERPROFILE 'Desktop\\codehell'
+if (-not $DataDir) {{ $DataDir = Join-Path $GameDir 'Data' }}
+if (-not $PluginsTxt) {{ $PluginsTxt = Join-Path $env:LOCALAPPDATA 'Starfield\\Plugins.txt' }}
+if (-not $StopDir) {{ $StopDir = Join-Path $env:USERPROFILE 'Desktop\\codehell' }}
+
+$ptBaselineBak = Join-Path $BackupDir 'Plugins.txt.baseline-before-pa-port'
+$minFreeGiB = 26.0
 
 $names = @(
     '{port_spec.PORT_PLUGIN}',
@@ -312,33 +404,56 @@ $names = @(
 function Sha([string]$p) {{ return (Get-FileHash -Algorithm SHA256 -LiteralPath $p).Hash.ToUpperInvariant() }}
 function Stamp {{ return (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ') }}
 function StopControl {{
-    $l = @((Join-Path $env:LOCALAPPDATA 'fo4-ai-team\\state\\testqueue.STOP'), (Join-Path $stopDir 'pc-test-inbox\\GAME.STOP'))
-    if (Test-Path -LiteralPath $stopDir -PathType Container) {{
-        $l += @(Get-ChildItem -LiteralPath $stopDir -File | Where-Object {{ $_.Name -match '^(STOP|GUARDIAN|OWNER-IDLE|RECOVERY)' }} | ForEach-Object {{ $_.FullName }})
+    $l = @((Join-Path $env:LOCALAPPDATA 'fo4-ai-team\\state\\testqueue.STOP'), (Join-Path $StopDir 'pc-test-inbox\\GAME.STOP'))
+    if (Test-Path -LiteralPath $StopDir -PathType Container) {{
+        $l += @(Get-ChildItem -LiteralPath $StopDir -File | Where-Object {{ $_.Name -match '^(STOP|GUARDIAN|OWNER-IDLE|RECOVERY)' }} | ForEach-Object {{ $_.FullName }})
     }}
     foreach ($s in $l) {{ if ($s -and (Test-Path -LiteralPath $s)) {{ return $s }} }}
     return $null
+}}
+function Get-WrittenDrives([string[]]$paths) {{
+    $drives = New-Object System.Collections.Generic.List[string]
+    foreach ($p in $paths) {{
+        if (-not $p) {{ continue }}
+        $root = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($p))
+        if ($root -match '^([A-Za-z]):') {{
+            $d = $Matches[1].ToUpperInvariant()
+            if (-not $drives.Contains($d)) {{ $drives.Add($d) }}
+        }}
+    }}
+    return @($drives)
 }}
 
 "restore-pa.ps1$(if ($WhatIf) {{ ' -WhatIf (dry-run, nothing changed)' }})"
 if (Get-Process Starfield, sfse_loader, CreationKit, Archive2 -ErrorAction SilentlyContinue) {{ 'REFUSED: Starfield or a tool is running'; exit 3 }}
 $stop = StopControl
 if ($stop) {{ "REFUSED: STOP control present: $stop"; exit 1 }}
+$writtenDrives = Get-WrittenDrives @($DataDir, $BackupDir, $RemovedRoot, $PluginsTxt)
+foreach ($drv in $writtenDrives) {{
+    $freeGiB = [math]::Round((Get-PSDrive $drv).Free / 1GB, 2)
+    if ($freeGiB -lt $minFreeGiB) {{ "REFUSED: Written drive ${{drv}}: has ${{freeGiB}} GiB free (< ${{minFreeGiB}} GiB floor)"; exit 1 }}
+    "written-drive floor ok: ${{drv}}: ${{freeGiB}} GiB free (>= ${{minFreeGiB}} GiB)"
+}}
 
 $stamp = Stamp
-$keep = Join-Path $removedRoot $stamp
-$hasBak = Test-Path -LiteralPath $ptBak -PathType Leaf
+$keep = Join-Path $RemovedRoot $stamp
+$hasBak = Test-Path -LiteralPath $ptBaselineBak -PathType Leaf
 
 if ($WhatIf) {{
-    foreach ($n in $names) {{ "WHATIF: would Move-Item $(Join-Path $data $n) (if present) -> $(Join-Path $keep $n)" }}
-    if ($hasBak) {{ "WHATIF: would restore $pt from $ptBak and Move-Item backup to .restored-$stamp" }}
-    "WHATIF: would run $BaselineTool -Do check -Full -Baseline $Baseline (must print RESULT: PASS)"
+    "WHATIF: would run $BaselineTool -Do check BEFORE restore"
+    foreach ($n in $names) {{ "WHATIF: would Move-Item $(Join-Path $DataDir $n) (if present) -> $(Join-Path $keep $n)" }}
+    if ($hasBak) {{ "WHATIF: would restore $PluginsTxt from pinned $ptBaselineBak and Move-Item backup to .restored-$stamp" }}
+    "WHATIF: would run $BaselineTool -Do check -Full AFTER restore (must print RESULT: PASS)"
     'WHATIF DONE'
     exit 0
 }}
 
+New-Item -ItemType Directory -Force $BackupDir | Out-Null
+$preOut = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $BaselineTool -Do check -Baseline $Baseline -Game $GameDir -PluginsTxt $PluginsTxt -Py $Py 2>&1 | ForEach-Object {{ "$_" }})
+[IO.File]::WriteAllLines((Join-Path $BackupDir ('baseline-before-restore-' + $stamp + '.txt')), [string[]]$preOut)
+
 foreach ($n in $names) {{
-    $src = Join-Path $data $n
+    $src = Join-Path $DataDir $n
     if (Test-Path -LiteralPath $src -PathType Leaf) {{
         New-Item -ItemType Directory -Force $keep | Out-Null
         $h = Sha $src
@@ -350,15 +465,14 @@ foreach ($n in $names) {{
 }}
 
 if ($hasBak) {{
-    [IO.File]::WriteAllBytes($pt, [IO.File]::ReadAllBytes($ptBak))
-    if ((Sha $pt) -ne (Sha $ptBak)) {{ 'FAILED: Plugins.txt differs from backup after write'; exit 2 }}
-    Move-Item -LiteralPath $ptBak -Destination ($ptBak + '.restored-' + $stamp)
-    "restored Plugins.txt from byte backup (sha256 $(Sha $pt))"
+    [IO.File]::WriteAllBytes($PluginsTxt, [IO.File]::ReadAllBytes($ptBaselineBak))
+    if ((Sha $PluginsTxt) -ne (Sha $ptBaselineBak)) {{ 'FAILED: Plugins.txt differs from pinned baseline backup after write'; exit 2 }}
+    Move-Item -LiteralPath $ptBaselineBak -Destination ($ptBaselineBak + '.restored-' + $stamp)
+    "restored Plugins.txt from pinned baseline backup (sha256 $(Sha $PluginsTxt))"
 }}
 
-New-Item -ItemType Directory -Force $work | Out-Null
-$o = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $BaselineTool -Do check -Full -Baseline $Baseline -Py $Py 2>&1 | ForEach-Object {{ "$_" }})
-[IO.File]::WriteAllLines((Join-Path $work ('baseline-after-restore-' + $stamp + '.txt')), [string[]]$o)
+$o = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $BaselineTool -Do check -Full -Baseline $Baseline -Game $GameDir -PluginsTxt $PluginsTxt -Py $Py 2>&1 | ForEach-Object {{ "$_" }})
+[IO.File]::WriteAllLines((Join-Path $BackupDir ('baseline-after-restore-' + $stamp + '.txt')), [string[]]$o)
 $o | Select-Object -Last 3
 if (-not ($o | Where-Object {{ $_ -match '^RESULT: PASS' }})) {{ 'RESTORE INCOMPLETE: baseline check did not print RESULT: PASS'; exit 2 }}
 'RESTORED: Move-only rollback complete and full baseline check printed RESULT: PASS.'
@@ -426,7 +540,17 @@ def stage_all(args: argparse.Namespace) -> int:
         raise RuntimeError("No textures directory assembled for Textures.ba2")
 
     build_ba2(archive2, pack_root, main_args, stage_dir / port_spec.PORT_MAIN_BA2, "General")
-    build_ba2(archive2, pack_root, tex_args, stage_dir / port_spec.PORT_TEX_BA2, "DDS")
+    reuse_tex = getattr(args, "reuse_textures_ba2", "") or ""
+    if reuse_tex:
+        tex_src = pathlib.Path(reuse_tex).resolve()
+        if not tex_src.is_file():
+            raise FileNotFoundError(f"Missing --reuse-textures-ba2: {tex_src}")
+        with open(tex_src, "rb") as tf:
+            if tf.read(4) != b"BTDX":
+                raise RuntimeError(f"Invalid BA2 magic in {tex_src}")
+        link_counts[link_or_copy(tex_src, stage_dir / port_spec.PORT_TEX_BA2)] += 1
+    else:
+        build_ba2(archive2, pack_root, tex_args, stage_dir / port_spec.PORT_TEX_BA2, "DDS")
 
     # 7. Stage HUD contract INI with optional private header
     priv_hdr = getattr(args, "private_header_text", "") or ""
@@ -513,6 +637,7 @@ def main(argv=None) -> int:
     st.add_argument("--install-work-dir", required=True)
     st.add_argument("--removed-root", required=True)
     st.add_argument("--private-header-text", default="")
+    st.add_argument("--reuse-textures-ba2", default="")
     a = ap.parse_args(argv)
     if a.cmd == "stage":
         return stage_all(a)

@@ -6,7 +6,9 @@ Scriptname FO4SF_PAPortQuest extends Quest
       plus explicit add-only fallback on stage 40 when optional 4-DFOB companion patch is not installed)
    3. Power Armor HUD hand-off (PowerArmorHUDMenu.swf state/teardown lifecycle; zero Starfield HUD leak on exit;
       survives save-reload via OnPlayerLoadGame reconciliation)
-   4. Fusion Core drain (FO4 00075FE4 -> 0x080E: 0.0 idle, 0.05/s move, 0.30/s sprint + 0.05/O2 AP spend,
+   4. Fusion Core drain (FO4 00075FE4 -> 0x080E: 0.0 idle, 0.05/s moving/running [fPowerArmorPowerDrainPerSecondRunning]
+      + 0.05/AP spent [fPowerArmorPowerDrainPerActionPoint]; sprinting adds drain solely via AP/Oxygen spend
+      with NO fabricated flat sprint rate; ASSUMED Starfield bridge: 1:1 Oxygen 0x02D5 delta -> AP spend until measured;
       auto-swap on zero core, over-encumbrance slow-walk when 0 spare cores, auto-clear on pickup)
    5. Power Armor Station diagnostic (stage 50 -> 0x0814 PArig02.nif WorkbenchArmor callback)
  Console commands (ZERO M/N/V): coc FO4SF_PAPortCell | setstage <XX>000803 10|20|30|40|50 | tfc | qqq}
@@ -54,10 +56,17 @@ int SfAvOxygenId = 0x000002D5
 int SfAvCarryWeightId = 0x000002DC
 int SfAvPaBatteryId = 0x0000035C
 
-; Drain rules (ported directly from Fallout4.esm GMSTs)
+; Drain rules:
+;   READ (Fallout4.esm GMSTs): fPowerArmorPowerDrainPerSecondRunning = 0.05 (0x001C8FB4),
+;   fPowerArmorPowerDrainPerActionPoint = 0.05 (0x001C8FB5); Jump/Melee/ImpactLand = 0.0.
+;   Fallout 4 has NO separate per-second sprint battery drain constant: sprinting drains the
+;   running rate (0.05/s) PLUS 0.05 per ActionPoint spent while sprinting.
+;   ASSUMED (Starfield bridge): Starfield replaced ActionPoints with Oxygen (0x000002D5) and
+;   fSprintOxygenDrainMult = 8.0 (vs FO4 fSprintActionPointsDrainMult = 12.0). Below we map
+;   downward Oxygen delta (when LastOxygen > 0.0) 1:1 to AP spent until an in-game run measures
+;   live Oxygen/s and native PowerArmorBattery (0x0000035C) drain (10s idle / 10s run / 5s sprint).
 float DRAIN_IDLE_PER_SEC = 0.0
 float DRAIN_MOVE_PER_SEC = 0.05
-float DRAIN_SPRINT_PER_SEC = 0.30
 float DRAIN_PER_AP_UNIT = 0.05
 float MOVE_MIN_DIST = 0.15
 float MOVE_MAX_STEP = 30.0
@@ -462,7 +471,12 @@ Function Reading(string when, int stage)
     if bAv != None
         engBatt = p.GetValue(bAv)
     endif
-    Trace("state stage=" + stage + " when=" + when + " race=" + Id(p.GetRace()) + " cell=" + Id(p.GetParentCell()) + " pos=" + p.GetPositionX() + "," + p.GetPositionY() + "," + p.GetPositionZ() + " sitstate=" + p.GetSitState() + " distc=" + distc + " inpa=" + InSuit + " hud=" + HudActive + " charge=" + GetOwnAv(p, FusionChargeAvId) + " eng_batt=" + engBatt)
+    float curO2 = -1.0
+    ActorValue o2Av = SfAv(SfAvOxygenId)
+    if o2Av != None
+        curO2 = p.GetValue(o2Av)
+    endif
+    Trace("state stage=" + stage + " when=" + when + " race=" + Id(p.GetRace()) + " cell=" + Id(p.GetParentCell()) + " pos=" + p.GetPositionX() + "," + p.GetPositionY() + "," + p.GetPositionZ() + " sitstate=" + p.GetSitState() + " distc=" + distc + " inpa=" + InSuit + " hud=" + HudActive + " charge=" + GetOwnAv(p, FusionChargeAvId) + " eng_batt=" + engBatt + " o2=" + curO2)
 EndFunction
 
 Function Step10NativeEnter(Actor p)
@@ -713,7 +727,9 @@ Function Poll()
         Step50StationCheck(p)
     endif
 
-    ; Active Fusion Core drain rules: idle=0.0, move=0.05/s, sprint=0.30/s, AP/O2 spend=0.05/unit
+    ; Active Fusion Core drain rules:
+    ;   READ FO4 mechanism: idle=0.0, moving/running (incl. sprinting)=0.05/s + AP spend=0.05/unit
+    ;   ASSUMED Starfield bridge: Oxygen (0x000002D5) downward delta (LastOxygen > 0.0) mapped 1:1 to AP spend
     if InSuit
         Cell curCell = p.GetParentCell()
         float cx = p.GetPositionX()
@@ -727,11 +743,10 @@ Function Poll()
             float dz = cz - LastZ
             float dist = Math.Sqrt(dx * dx + dy * dy + dz * dz)
             if dist >= MOVE_MIN_DIST && dist <= MOVE_MAX_STEP
+                drain = DRAIN_MOVE_PER_SEC * POLL_S
                 if p.IsSprinting()
-                    drain = DRAIN_SPRINT_PER_SEC * POLL_S
                     regime = "sprint"
                 else
-                    drain = DRAIN_MOVE_PER_SEC * POLL_S
                     regime = "move"
                 endif
             endif
@@ -739,7 +754,7 @@ Function Poll()
         ActorValue o2 = SfAv(SfAvOxygenId)
         if o2 != None
             float curO2 = p.GetValue(o2)
-            if LastOxygen >= 0.0 && curO2 < LastOxygen
+            if LastOxygen > 0.0 && curO2 < LastOxygen
                 float o2Drop = LastOxygen - curO2
                 if o2Drop > 0.0 && o2Drop <= 100.0
                     drain += o2Drop * DRAIN_PER_AP_UNIT

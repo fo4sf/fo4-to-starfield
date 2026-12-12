@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "src"))
@@ -179,11 +180,12 @@ class PowerArmorSubsystemsAndGuardsTests(unittest.TestCase):
         self.assertIn("OnPlayerLoadGame", quest)
         self.assertIn("SwfPath = Interface/PowerArmorHUDMenu.swf", hud_ini)
 
-        # System 4: Core drain regimes + zero-core swap/slow-walk
+        # System 4: Real FO4 core drain (0.0 idle, 0.05/s running, 0.05/AP spend; NO fabricated 0.30/s sprint rate)
         self.assertIn("DRAIN_IDLE_PER_SEC = 0.0", quest)
         self.assertIn("DRAIN_MOVE_PER_SEC = 0.05", quest)
-        self.assertIn("DRAIN_SPRINT_PER_SEC = 0.30", quest)
         self.assertIn("DRAIN_PER_AP_UNIT = 0.05", quest)
+        self.assertNotIn("DRAIN_SPRINT_PER_SEC", quest)
+        self.assertNotIn("0.30", quest)
         self.assertIn("SwapOrDepleteCore", quest)
 
         # System 5: PA Station WorkbenchArmor callback + SwitchToPowerArmor(None) forced exit
@@ -191,7 +193,85 @@ class PowerArmorSubsystemsAndGuardsTests(unittest.TestCase):
         self.assertIn("activatingActor.SwitchToPowerArmor(None)", wb)
         self.assertIn("UndoWorkbenchStuff", wb)
 
-    def test_core_drain_state_machine_all_regimes_and_zero_core_swap(self) -> None:
+    def _compile_or_load_port_quest_pex(self, scratch: pathlib.Path) -> pathlib.Path | None:
+        pre = os.environ.get("FO4SF_PA_PORT_PEX")
+        if pre and pathlib.Path(pre).is_file():
+            return pathlib.Path(pre)
+        sf_dir = pathlib.Path(os.environ.get("STARFIELD_DIR", r"D:\SteamLibrary\steamapps\common\Starfield"))
+        compiler = sf_dir / "Tools" / "Papyrus Compiler" / "PapyrusCompiler.exe"
+        cr_zip = sf_dir / "Tools" / "ContentResources.zip"
+        if not (compiler.is_file() and cr_zip.is_file()):
+            return None
+        src_root = scratch / "papyrus_src"
+        src_dir = src_root / "Scripts" / "Source"
+        out_dir = scratch / "papyrus_out"
+        src_dir.mkdir(parents=True, exist_ok=True)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        flg_path: pathlib.Path | None = None
+        with open(cr_zip, "rb") as zfh:
+            with zipfile.ZipFile(zfh, "r") as zf:
+                for name in zf.namelist():
+                    if name.startswith("Scripts/Source/") and (name.endswith(".psc") or name.endswith(".flg")):
+                        dst = src_root / name
+                        dst.parent.mkdir(parents=True, exist_ok=True)
+                        dst.write_bytes(zf.read(name))
+                        if name.lower().endswith(".flg"):
+                            flg_path = dst
+        self.assertIsNotNone(flg_path, "Starfield_Papyrus_Flags.flg missing in ContentResources.zip")
+        shutil.copyfile(PSC_DIR / "FO4SF_PAPortQuest.psc", src_dir / "FO4SF_PAPortQuest.psc")
+        r = subprocess.run(
+            [str(compiler), "FO4SF_PAPortQuest.psc", f"-i={src_dir}", f"-o={out_dir}", f"-f={flg_path}"],
+            cwd=str(src_dir),
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(r.returncode, 0, f"PapyrusCompiler failed:\n{r.stdout}\n{r.stderr}")
+        pex = out_dir / "FO4SF_PAPortQuest.pex"
+        self.assertTrue(pex.is_file(), f"expected compiled {pex}")
+        return pex
+
+    def test_compiled_pex_drain_and_handlers(self) -> None:
+        """REAL compiled .pex binary verification (NOT a Python mirror).
+
+        Parses compiled FO4SF_PAPortQuest.pex (string table, typed variables / IEEE-754 floats,
+        compiled function definitions) and verifies:
+          (a) DRAIN_SPRINT_PER_SEC and IEEE-754 0.30 are ABSENT;
+          (b) DRAIN_MOVE_PER_SEC = 0.05 and DRAIN_PER_AP_UNIT = 0.05 (exact IEEE-754 floats)
+              plus real drain & HUD handler functions are PRESENT;
+          (c) injecting IEEE-754 0.30 into a mutated .pex copy is caught and rejected.
+        """
+        with tempfile.TemporaryDirectory(prefix="fo4sf-pa-pex-") as td:
+            pex_path = self._compile_or_load_port_quest_pex(pathlib.Path(td))
+            if pex_path is None:
+                self.skipTest("Neither FO4SF_PA_PORT_PEX nor Starfield PapyrusCompiler.exe is available")
+            with open(pex_path, "rb") as fh:
+                raw = fh.read()
+            probs, info = port_spec.verify_compiled_port_quest_pex(raw)
+            self.assertEqual(probs, [], f"compiled PEX verification failed: {probs}")
+            floats = info["verified_drain_floats"]
+            self.assertEqual(floats["DRAIN_IDLE_PER_SEC"], struct.pack("<f", 0.0).hex())
+            self.assertEqual(floats["DRAIN_MOVE_PER_SEC"], struct.pack("<f", 0.05).hex())
+            self.assertEqual(floats["DRAIN_PER_AP_UNIT"], struct.pack("<f", 0.05).hex())
+            handlers = set(info["verified_handlers"])
+            for fn in ("Poll", "ApplyCoreDrain", "SwapOrDepleteCore", "HudHandOffEnter", "HudHandOffExit"):
+                self.assertIn(fn, handlers)
+
+            # Negative binary mutation: patch IEEE-754 0.05 -> 0.30 inside compiled PEX -> MUST FAIL
+            mut = bytearray(raw)
+            needle = struct.pack("<f", 0.05)
+            idx = mut.find(needle)
+            self.assertGreater(idx, 0)
+            mut[idx:idx + 4] = struct.pack("<f", 0.30)
+            bad_probs, _ = port_spec.verify_compiled_port_quest_pex(bytes(mut))
+            self.assertTrue(any("0.3" in m for m in bad_probs), bad_probs)
+
+    def test_python_spec_mirror_core_drain_state_machine_and_zero_core_swap(self) -> None:
+        """Python spec mirror test of CoreDrainState (NOT compiled Papyrus runtime proof).
+
+        Verifies Fallout 4's real mechanism: idle=0.0, moving/running (incl. sprinting)=0.05/s
+        plus 0.05 per AP spent, with NO fabricated 0.30/s flat sprint drain rate.
+        """
+        self.assertFalse(hasattr(port_spec.CoreDrainState, "SPRINT_RATE"))
         s = port_spec.CoreDrainState(spare_cores=2)
         self.assertTrue(s.enter())
         self.assertAlmostEqual(s.charge, 100.0)
@@ -201,13 +281,13 @@ class PowerArmorSubsystemsAndGuardsTests(unittest.TestCase):
         self.assertEqual(s.tick(10.0, moving=False), "idle")
         self.assertAlmostEqual(s.charge, 100.0)
 
-        # Move drains 0.05/s
+        # Move/run drains 0.05/s
         self.assertEqual(s.tick(10.0, moving=True), "move")
         self.assertAlmostEqual(s.charge, 99.5)
 
-        # Sprint drains 0.30/s + AP spend 0.05/unit
+        # Sprint drains ONLY running rate (0.05/s) + AP spend (0.05/AP) — NO flat 0.30/s sprint rate
         self.assertEqual(s.tick(10.0, moving=True, sprinting=True, ap_spent=40.0), "sprint")
-        self.assertAlmostEqual(s.charge, 99.5 - 3.0 - 2.0)
+        self.assertAlmostEqual(s.charge, 99.5 - 0.5 - 2.0)
 
         # Drain past 0 with 1 spare core -> auto-swaps to 100%, slow_walk stays False
         self.assertEqual(s.tick(1.0, ap_spent=2000.0), "auto_swap")
@@ -226,7 +306,8 @@ class PowerArmorSubsystemsAndGuardsTests(unittest.TestCase):
         self.assertAlmostEqual(s.charge, 100.0)
         self.assertFalse(s.slow_walk)
 
-    def test_hud_handoff_zero_leak_fl11_and_reload_fl02(self) -> None:
+    def test_python_spec_mirror_hud_handoff_zero_leak_fl11_and_reload_fl02(self) -> None:
+        """Python spec mirror test of HudHandoffState (NOT compiled Papyrus runtime proof)."""
         h = port_spec.HudHandoffState()
         self.assertFalse(h.has_starfield_hud_leak())
         h.on_enter()

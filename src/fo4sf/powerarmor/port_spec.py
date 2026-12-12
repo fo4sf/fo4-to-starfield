@@ -41,6 +41,46 @@ EXPECTED_DFOB_OVERRIDES: Dict[int, Tuple[str, int]] = {
     0x0015503E: ("PowerArmorDefaultFrameArmor_DO", 0x01000808),
 }
 
+# Exact 8 empty Starfield.esm PA DFOBs left UNFILLED (must be disclosed in GAME-ONLY RISKS)
+EMPTY_PA_DFOB_RISKS: Dict[int, str] = {
+    0x000BD5C5: "PowerArmorDefaultBatteryObject_DO",
+    0x000897F6: "PowerArmorBatteryDrainSound_DO",
+    0x000897F7: "PowerArmorBatteryLevelDepleted_DO",
+    0x000897F8: "PowerArmorBatteryLevelMaximumSound_DO",
+    0x000897F9: "PowerArmorBatteryRechargeSound_DO",
+    0x00248486: "PowerArmorBatteryCriticalSound_DO",
+    0x001E3975: "PowerArmorFusionCoreLaunchPerk_DO",
+    0x001E3976: "PowerArmorFusionCoreLaunchWeapon_DO",
+}
+
+# Compiled FO4SF_PAPortQuest.pex binary verification expectations
+PEX_REQUIRED_DRAIN_FLOATS: Dict[str, Tuple[float, str]] = {
+    "DRAIN_IDLE_PER_SEC": (0.0, struct.pack("<f", 0.0).hex()),
+    "DRAIN_MOVE_PER_SEC": (0.05, struct.pack("<f", 0.05).hex()),
+    "DRAIN_PER_AP_UNIT": (0.05, struct.pack("<f", 0.05).hex()),
+}
+PEX_FORBIDDEN_SYMBOLS: Tuple[str, ...] = ("DRAIN_SPRINT_PER_SEC",)
+PEX_FORBIDDEN_FLOAT_HEX: Tuple[Tuple[float, str], ...] = (
+    (0.30, struct.pack("<f", 0.30).hex()),
+)
+PEX_REQUIRED_HANDLERS: Tuple[str, ...] = (
+    "Poll",
+    "ApplyCoreDrain",
+    "SwapOrDepleteCore",
+    "ApplyDepletedPenalty",
+    "ClearDepletedPenalty",
+    "HudHandOffEnter",
+    "HudHandOffSync",
+    "HudHandOffExit",
+    "Step10NativeEnter",
+    "Step20CoreDrainPulse",
+    "Step30NativeExit",
+    "Step40AddOnlyFallbackEnter",
+    "Step50StationCheck",
+    "LogEngineAvForms",
+    "::remote_Actor_OnPlayerLoadGame",
+)
+
 # Expected records in add-only FO4SFPowerArmorPort.esm (master index 0x01)
 REQUIRED_PORT_RECORDS: Dict[int, Tuple[str, str]] = {
     0x01000800: ("CELL", "FO4SF_PAPortCell"),
@@ -409,6 +449,292 @@ def verify_dfob_companion_esm(dfob_esm_path: pathlib.Path) -> Tuple[List[str], D
 
 
 # ---------------------------------------------------------------------------
+# Compiled Starfield Papyrus (.pex v3.12 / v3.9) binary parser & verifier
+# ---------------------------------------------------------------------------
+
+_PEX_OPCODE_ARITY: Dict[int, int] = {
+    0x00: 0, 0x01: 3, 0x02: 3, 0x03: 3, 0x04: 3, 0x05: 3, 0x06: 3, 0x07: 3, 0x08: 3, 0x09: 3,
+    0x0A: 2, 0x0B: 2, 0x0C: 2, 0x0D: 2, 0x0E: 2, 0x0F: 3, 0x10: 3, 0x11: 3, 0x12: 3, 0x13: 3,
+    0x14: 1, 0x15: 2, 0x16: 2,
+    0x17: 3, 0x18: 2, 0x19: 3,
+    0x1A: 1, 0x1B: 3, 0x1C: 3, 0x1D: 3, 0x1E: 2, 0x1F: 2, 0x20: 3, 0x21: 3, 0x22: 4, 0x23: 4,
+    0x24: 3, 0x25: 1, 0x26: 3, 0x27: 3, 0x28: 5, 0x29: 5, 0x2A: 3, 0x2B: 3, 0x2C: 1, 0x2D: 3, 0x2E: 1,
+    0x2F: 6, 0x30: 0, 0x31: 0, 0x32: 1,
+}
+_PEX_VARARG_OPCODES: Set[int] = {0x17, 0x18, 0x19, 0x30, 0x31, 0x32}
+
+
+def parse_pex_bytes(raw: bytes) -> Dict[str, object]:
+    """Parse a compiled Starfield/FO4 Papyrus .pex binary (string table, variables, properties, states/functions)."""
+    if len(raw) < 16:
+        raise ValueError(f"truncated PEX ({len(raw)} bytes)")
+    magic, maj, minv, game_id = struct.unpack_from("<IBBH", raw, 0)
+    if magic != 0xFA57C0DE:
+        raise ValueError(f"invalid PEX magic 0x{magic:08X} (expected 0xFA57C0DE)")
+    pos = 16  # skip 8-byte compilation timestamp
+
+    def wstring() -> str:
+        nonlocal pos
+        if pos + 2 > len(raw):
+            raise ValueError(f"truncated wstring length at {pos}")
+        n, = struct.unpack_from("<H", raw, pos)
+        pos += 2
+        if pos + n > len(raw):
+            raise ValueError(f"truncated wstring body ({n} bytes) at {pos}")
+        s = raw[pos:pos + n].decode("utf-8", "replace")
+        pos += n
+        return s
+
+    source_name = wstring()
+    _user = wstring()
+    _machine = wstring()
+
+    str_count, = struct.unpack_from("<H", raw, pos)
+    pos += 2
+    strings = [wstring() for _ in range(str_count)]
+
+    has_debug, = struct.unpack_from("<B", raw, pos)
+    pos += 1
+    if has_debug:
+        pos += 8  # modification timestamp
+        dbg_fn_cnt, = struct.unpack_from("<H", raw, pos)
+        pos += 2
+        for _ in range(dbg_fn_cnt):
+            lcnt, = struct.unpack_from("<H", raw, pos + 7)
+            pos += 9 + 2 * lcnt
+        pg_cnt, = struct.unpack_from("<H", raw, pos)
+        pos += 2
+        for _ in range(pg_cnt):
+            pcnt, = struct.unpack_from("<H", raw, pos + 10)
+            pos += 12 + 2 * pcnt
+        st_cnt, = struct.unpack_from("<H", raw, pos)
+        pos += 2
+        for _ in range(st_cnt):
+            ncnt, = struct.unpack_from("<H", raw, pos + 4)
+            pos += 6 + 2 * ncnt
+
+    uf_cnt, = struct.unpack_from("<H", raw, pos)
+    pos += 2 + 3 * uf_cnt
+
+    def read_vdata() -> Dict[str, object]:
+        nonlocal pos
+        vtype, = struct.unpack_from("<B", raw, pos)
+        pos += 1
+        if vtype == 0:
+            return {"kind": "none", "value": None, "raw_hex": ""}
+        if vtype == 1:
+            idx, = struct.unpack_from("<H", raw, pos)
+            pos += 2
+            return {"kind": "ident", "value": strings[idx], "raw_hex": ""}
+        if vtype == 2:
+            idx, = struct.unpack_from("<H", raw, pos)
+            pos += 2
+            return {"kind": "str", "value": strings[idx], "raw_hex": ""}
+        if vtype == 3:
+            b4 = raw[pos:pos + 4]
+            val, = struct.unpack_from("<i", raw, pos)
+            pos += 4
+            return {"kind": "int", "value": val, "raw_hex": b4.hex()}
+        if vtype == 4:
+            b4 = raw[pos:pos + 4]
+            val, = struct.unpack_from("<f", raw, pos)
+            pos += 4
+            return {"kind": "float", "value": val, "raw_hex": b4.hex()}
+        if vtype == 5:
+            b1 = raw[pos:pos + 1]
+            val, = struct.unpack_from("<B", raw, pos)
+            pos += 1
+            return {"kind": "bool", "value": bool(val), "raw_hex": b1.hex()}
+        raise ValueError(f"unknown PEX variable data type {vtype} at offset {pos - 1}")
+
+    def read_fn_body() -> Dict[str, object]:
+        nonlocal pos
+        rti, _doci, _fufl, _ffl, pcnt = struct.unpack_from("<HHIBH", raw, pos)
+        pos += 11 + 4 * pcnt
+        lcnt, = struct.unpack_from("<H", raw, pos)
+        pos += 2 + 4 * lcnt
+        icnt, = struct.unpack_from("<H", raw, pos)
+        pos += 2
+        floats: List[Tuple[float, str]] = []
+        for _ in range(icnt):
+            op, = struct.unpack_from("<B", raw, pos)
+            pos += 1
+            if op not in _PEX_OPCODE_ARITY:
+                raise ValueError(f"unknown PEX opcode 0x{op:02X} at offset {pos - 1}")
+            for _ in range(_PEX_OPCODE_ARITY[op]):
+                vd = read_vdata()
+                if vd["kind"] == "float":
+                    floats.append((float(vd["value"]), str(vd["raw_hex"])))
+            if op in _PEX_VARARG_OPCODES:
+                vc = read_vdata()
+                if vc["kind"] != "int":
+                    raise ValueError(f"expected int vararg count for op 0x{op:02X}, got {vc}")
+                for _ in range(int(vc["value"])):
+                    vd = read_vdata()
+                    if vd["kind"] == "float":
+                        floats.append((float(vd["value"]), str(vd["raw_hex"])))
+        return {"return_type": strings[rti], "instruction_count": icnt, "floats": floats}
+
+    obj_cnt, = struct.unpack_from("<H", raw, pos)
+    pos += 2
+    objects: Dict[str, Dict[str, object]] = {}
+    for _ in range(obj_cnt):
+        oni, _osz, pi, _di, _is_const, _ufl, _asi = struct.unpack_from("<HIHHBIH", raw, pos)
+        pos += 17
+        struct_cnt, = struct.unpack_from("<H", raw, pos)
+        pos += 2
+        for _ in range(struct_cnt):
+            pos += 2
+            mcnt, = struct.unpack_from("<H", raw, pos)
+            pos += 2
+            for _ in range(mcnt):
+                pos += 8
+                read_vdata()
+                pos += 3
+        var_cnt, = struct.unpack_from("<H", raw, pos)
+        pos += 2
+        variables: Dict[str, Dict[str, object]] = {}
+        for _ in range(var_cnt):
+            vni, vti, _vufl = struct.unpack_from("<HHI", raw, pos)
+            pos += 8
+            vd = read_vdata()
+            is_c, = struct.unpack_from("<B", raw, pos)
+            pos += 1
+            variables[strings[vni]] = {
+                "type": strings[vti],
+                "kind": vd["kind"],
+                "value": vd["value"],
+                "raw_hex": vd["raw_hex"],
+                "is_const": bool(is_c),
+            }
+        # Starfield PEX 3.12+ includes Guard table before Properties
+        if maj > 3 or (maj == 3 and minv >= 12):
+            guard_cnt, = struct.unpack_from("<H", raw, pos)
+            pos += 2 + 2 * guard_cnt
+        prop_cnt, = struct.unpack_from("<H", raw, pos)
+        pos += 2
+        properties: List[str] = []
+        for _ in range(prop_cnt):
+            pni, _pti, _pdi, _pufl, pfl = struct.unpack_from("<HHHIB", raw, pos)
+            pos += 11
+            properties.append(strings[pni])
+            if pfl & 0x04:
+                pos += 2  # auto-var string table index
+            else:
+                if pfl & 0x01:
+                    read_fn_body()
+                if pfl & 0x02:
+                    read_fn_body()
+        state_cnt, = struct.unpack_from("<H", raw, pos)
+        pos += 2
+        states: Dict[str, Dict[str, Dict[str, object]]] = {}
+        for _ in range(state_cnt):
+            sni, fcnt = struct.unpack_from("<HH", raw, pos)
+            pos += 4
+            fns: Dict[str, Dict[str, object]] = {}
+            for _ in range(fcnt):
+                fni, = struct.unpack_from("<H", raw, pos)
+                pos += 2
+                fns[strings[fni]] = read_fn_body()
+            states[strings[sni]] = fns
+        objects[strings[oni]] = {
+            "parent": strings[pi],
+            "variables": variables,
+            "properties": properties,
+            "states": states,
+        }
+
+    return {
+        "magic": magic,
+        "version": f"{maj}.{minv}",
+        "game_id": game_id,
+        "source_name": source_name,
+        "strings": strings,
+        "objects": objects,
+        "parsed_bytes": pos,
+        "total_bytes": len(raw),
+    }
+
+
+def verify_compiled_port_quest_pex(raw: bytes) -> Tuple[List[str], Dict[str, object]]:
+    """Verify compiled FO4SF_PAPortQuest.pex binary (constants, absent fabricated sprint drain, real handlers)."""
+    problems: List[str] = []
+    info: Dict[str, object] = {}
+    try:
+        parsed = parse_pex_bytes(raw)
+    except Exception as exc:
+        return [f"failed to parse FO4SF_PAPortQuest.pex binary: {exc}"], info
+
+    if parsed["parsed_bytes"] != parsed["total_bytes"]:
+        problems.append(
+            f"PEX parse ended at {parsed['parsed_bytes']} != total {parsed['total_bytes']} bytes"
+        )
+
+    strings: List[str] = list(parsed["strings"])  # type: ignore[arg-type]
+    str_set = set(strings)
+    objects: Dict[str, Dict[str, object]] = parsed["objects"]  # type: ignore[assignment]
+    info["version"] = parsed["version"]
+    info["game_id"] = parsed["game_id"]
+    info["string_count"] = len(strings)
+
+    quest_obj = objects.get("FO4SF_PAPortQuest")
+    if quest_obj is None:
+        return problems + [f"FO4SF_PAPortQuest object missing in PEX (found {list(objects.keys())})"], info
+
+    variables: Dict[str, Dict[str, object]] = quest_obj["variables"]  # type: ignore[assignment]
+    states: Dict[str, Dict[str, Dict[str, object]]] = quest_obj["states"]  # type: ignore[assignment]
+    all_fns: Dict[str, Dict[str, object]] = {}
+    for fn_map in states.values():
+        all_fns.update(fn_map)
+    info["variable_count"] = len(variables)
+    info["function_count"] = len(all_fns)
+
+    # (a) Fabricated DRAIN_SPRINT_PER_SEC and IEEE-754 0.30 must be ABSENT
+    for bad_sym in PEX_FORBIDDEN_SYMBOLS:
+        if bad_sym in str_set:
+            problems.append(f"forbidden symbol {bad_sym!r} found in compiled PEX string table")
+        if bad_sym in variables:
+            problems.append(f"forbidden variable {bad_sym!r} found in compiled PEX variable table")
+
+    for bad_val, bad_hex in PEX_FORBIDDEN_FLOAT_HEX:
+        for vname, vmeta in variables.items():
+            if vmeta.get("kind") == "float" and vmeta.get("raw_hex") == bad_hex:
+                problems.append(
+                    f"forbidden fabricated float {bad_val} (ieee754={bad_hex}) found in PEX variable {vname}"
+                )
+        for fn_name, fn_meta in all_fns.items():
+            for fval, fhex in fn_meta.get("floats", ()):  # type: ignore[union-attr]
+                if fhex == bad_hex:
+                    problems.append(
+                        f"forbidden fabricated float {bad_val} (ieee754={bad_hex}) found in PEX bytecode of {fn_name}()"
+                    )
+
+    # (b) Real FO4 drain constants (exact IEEE-754 float bytes!) must be PRESENT
+    found_floats: Dict[str, str] = {}
+    for vname, (want_val, want_hex) in PEX_REQUIRED_DRAIN_FLOATS.items():
+        vmeta = variables.get(vname)
+        if vmeta is None:
+            problems.append(f"missing required drain variable {vname} in compiled PEX")
+            continue
+        if vmeta.get("kind") != "float" or vmeta.get("raw_hex") != want_hex:
+            problems.append(
+                f"PEX variable {vname} has kind={vmeta.get('kind')} val={vmeta.get('value')} "
+                f"hex={vmeta.get('raw_hex')} != expected float {want_val} (hex={want_hex})"
+            )
+        else:
+            found_floats[vname] = want_hex
+    info["verified_drain_floats"] = found_floats
+
+    # (c) Required drain & HUD handler functions must be PRESENT in compiled PEX
+    missing_fns = [fn for fn in PEX_REQUIRED_HANDLERS if fn not in all_fns]
+    if missing_fns:
+        problems.append(f"missing required compiled PEX handler function(s): {missing_fns}")
+    info["verified_handlers"] = [fn for fn in PEX_REQUIRED_HANDLERS if fn in all_fns]
+
+    return problems, info
+
+
+# ---------------------------------------------------------------------------
 # BA2 transitive asset & script closure verification
 # ---------------------------------------------------------------------------
 
@@ -443,7 +769,7 @@ def verify_stage_ba2_closure(
     info["main_ba2_entries"] = len(main_map)
     info["tex_ba2_entries"] = len(tex_map)
 
-    # 1. Compiled Papyrus scripts (PEX magic 0xFA57C0DE little-endian or big-endian check)
+    # 1. Compiled Papyrus scripts (PEX magic 0xFA57C0DE + binary check on FO4SF_PAPortQuest.pex)
     for rel in REQUIRED_PEX_FILES:
         idx = main_map.get(rel)
         if idx is None:
@@ -452,6 +778,11 @@ def verify_stage_ba2_closure(
         raw = main_arc.read(idx)
         if len(raw) < 16 or raw[:4] not in (b"\xde\xc0\x57\xfa", b"\xfa\x57\xc0\xde"):
             problems.append(f"invalid PEX header in {rel}: {raw[:4].hex()}")
+            continue
+        if rel == "scripts/fo4sf_paportquest.pex":
+            pex_probs, pex_info = verify_compiled_port_quest_pex(raw)
+            problems.extend(pex_probs)
+            info["port_quest_pex"] = pex_info
 
     # 2. PowerArmorHUDMenu.swf (CWS/FWS valid Scaleform SWF)
     swf_idx = main_map.get(REQUIRED_HUD_SWF)
@@ -556,19 +887,26 @@ def _ps1_code_only(text: str) -> str:
 
 
 def check_install_restore_scripts(install_ps1: pathlib.Path, restore_ps1: pathlib.Path) -> List[str]:
-    """Verify A1/A2/A3 invariants on install-pa.ps1 and restore-pa.ps1."""
+    """Verify A1/A2/A3 + written-drive floor + STOP/baseline/pinned-backup invariants on install-pa.ps1 & restore-pa.ps1."""
     problems: List[str] = []
     if not install_ps1.is_file():
         problems.append(f"missing {install_ps1}")
     else:
         txt = install_ps1.read_text(encoding="utf-8", errors="replace")
         code = _ps1_code_only(txt)
-        if "IncludeDfobOverride" not in code:
-            problems.append("install-pa.ps1 missing explicit -IncludeDfobOverride opt-in gate")
+        if "IncludeDfobOverride" not in code or "OwnerYesDfob" not in code:
+            problems.append("install-pa.ps1 missing explicit -IncludeDfobOverride / -OwnerYesDfob opt-in gate")
         if "BLOCKED ON OWNER YES" not in code:
             problems.append("install-pa.ps1 missing BLOCKED ON OWNER YES (D-RULE-12 change 3) gate notice")
-        if "26" not in code or "Free" not in code:
-            problems.append("install-pa.ps1 missing 26 GiB free-space floor check")
+        if "26" not in code or "Free" not in code or "GetPathRoot" not in code:
+            problems.append("install-pa.ps1 missing dynamic written-drive 26.0 GiB free-space floor check")
+        if re.search(r"@\s*\(\s*['\"]C['\"]\s*,\s*['\"]D['\"]\s*\)", code):
+            problems.append("install-pa.ps1 still hardcodes @('C','D') instead of dynamic written-drive floor check")
+        for req_tok in ("StopControl", "GUARDIAN", "OWNER-IDLE", "baseline-before-pa-port", "-Do check"):
+            if req_tok not in code:
+                problems.append(f"install-pa.ps1 missing required guard token {req_tok!r}")
+        if code.count("-Do check") < 2:
+            problems.append("install-pa.ps1 must run baseline.ps1 -Do check both BEFORE and AFTER install")
         # Must NOT invoke plugin_toggle.py on or exp_install.py (check.md A2)
         if re.search(r"plugin_toggle\.py\s+on", code, re.I):
             problems.append("install-pa.ps1 must never run 'plugin_toggle.py on' (Bridge hold violation)")
@@ -588,17 +926,30 @@ def check_install_restore_scripts(install_ps1: pathlib.Path, restore_ps1: pathli
                 problems.append(f"restore-pa.ps1 contains forbidden delete call matching {pat.pattern!r}")
         if "Move-Item" not in rcode:
             problems.append("restore-pa.ps1 must use Move-Item (move-only rollback)")
-        if "RESULT: PASS" not in rcode:
-            problems.append("restore-pa.ps1 must verify baseline check prints RESULT: PASS")
+        if "26" not in rcode or "Free" not in rcode or "GetPathRoot" not in rcode:
+            problems.append("restore-pa.ps1 missing dynamic written-drive 26.0 GiB free-space floor check")
+        for req_tok in ("StopControl", "GUARDIAN", "OWNER-IDLE", "baseline-before-pa-port", "RESULT: PASS"):
+            if req_tok not in rcode:
+                problems.append(f"restore-pa.ps1 missing required guard token {req_tok!r}")
+        if rcode.count("-Do check") < 2:
+            problems.append("restore-pa.ps1 must run baseline.ps1 -Do check both BEFORE and AFTER restore")
     return problems
 
 
 # ---------------------------------------------------------------------------
-# Behavioral state machines (unit-tested mirrors of Papyrus logic)
+# Python spec mirrors (NOT compiled Papyrus runtime proof — see verify_compiled_port_quest_pex)
 # ---------------------------------------------------------------------------
 
 @dataclasses.dataclass
 class CoreDrainState:
+    """Python specification mirror of Fallout 4 PA core drain & zero-core swap (NOT Papyrus runtime proof).
+
+    Follows Fallout 4's real mechanism:
+      - idle: 0.0 / s
+      - moving/running (including sprinting): MOVE_RATE = 0.05 / s (fPowerArmorPowerDrainPerSecondRunning)
+      - AP spend (sprinting, VATS, power attacks): AP_RATE = 0.05 / AP (fPowerArmorPowerDrainPerActionPoint)
+      - NO separate per-second flat sprint drain rate exists in Fallout 4.
+    """
     in_suit: bool = False
     charge: float = 0.0
     spare_cores: int = 0
@@ -607,7 +958,6 @@ class CoreDrainState:
 
     IDLE_RATE: float = 0.0
     MOVE_RATE: float = 0.05
-    SPRINT_RATE: float = 0.30
     AP_RATE: float = 0.05
 
     def enter(self) -> bool:
@@ -634,7 +984,7 @@ class CoreDrainState:
             self.slow_walk = True
             return "depleted"
 
-        rate = self.SPRINT_RATE if (moving and sprinting) else (self.MOVE_RATE if moving else self.IDLE_RATE)
+        rate = self.MOVE_RATE if moving else self.IDLE_RATE
         delta = rate * dt + max(0.0, ap_spent) * self.AP_RATE
         if delta <= 0.0:
             return "idle"
@@ -659,6 +1009,7 @@ class CoreDrainState:
 
 @dataclasses.dataclass
 class HudHandoffState:
+    """Python specification mirror of FO4SF_PAPortQuest HUD hand-off lifecycle (NOT Papyrus runtime proof)."""
     in_suit: bool = False
     hud_active: bool = False
     sf_hud_suppressed: bool = False
