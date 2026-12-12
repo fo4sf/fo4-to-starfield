@@ -919,7 +919,9 @@ Function ReleasePodHold()
     if podHoldLayer != None
         podHoldLayer.Delete()
         podHoldLayer = None
-        Game.SetInChargen(false, false, false)
+        if !IsFix1OnlyPortTest()
+            Game.SetInChargen(false, false, false)
+        endif
     endif
     Trace("pod_hold off")
 EndFunction
@@ -4425,7 +4427,10 @@ Event ObjectReference.OnItemAdded(ObjectReference akSender, Form akBaseItem, int
     if GetStage() >= 40 || akBaseItem == None
         return
     endif
-    if akBaseItem == VaultPistolBase
+    if IsFix1OnlyPortTest() && VaultPistolBase == None
+        return
+    endif
+    if VaultPistolBase != None && akBaseItem == VaultPistolBase
         if !pistolPickedLogged
             pistolPickedLogged = true
             Actor player = Game.GetPlayer()
@@ -4452,7 +4457,7 @@ Event ObjectReference.OnItemAdded(ObjectReference akSender, Form akBaseItem, int
             endif
             Trace("pistol ammo picked item=" + akBaseItem + " count=" + grantedCount + " base=" + VaultAmmoBase)
         endif
-    else
+    elseif !IsFix1OnlyPortTest()
         HandleMQ102BatonTake(akBaseItem, aiItemCount)
     endif
 EndEvent
@@ -4469,7 +4474,7 @@ Event ObjectReference.OnActivate(ObjectReference akSender, ObjectReference akAct
     if akActionRef != player
         return
     endif
-    if surfaceCallButtonRef != None && akSender == surfaceCallButtonRef
+    if !IsFix1OnlyPortTest() && surfaceCallButtonRef != None && akSender == surfaceCallButtonRef
         HandleSurfaceCallButtonActivate(player)
         return
     endif
@@ -4584,6 +4589,9 @@ Function ActivateGearDoorConsole()
     consoleOpening = false
     if GetStage() < 30
         AdvanceTo(30, "vault_console")
+        if IsFix1OnlyPortTest()
+            Debug.Notification("Vault door open - follow the catwalk to the elevator platform.")
+        endif
         Trace("catwalk hint shown")
     endif
 EndFunction
@@ -6102,7 +6110,7 @@ Function RegisterVaultBatonFilter(Actor player)
 EndFunction
 
 Function HandleMQ102BatonTake(Form akBaseItem, int aiItemCount)
-{Fix 3 (V-18, D-COMBAT-08): ports MQ102BatonTakeScript + WeapAutoEquip (FavoriteSlot=2, unarmed auto-equip, 0.5 s DrawWeapon timer, VATS unlock).}
+{Fix 3 (V-18, D-COMBAT-08, D-RULE-11): ports MQ102BatonTakeScript (MQ102EnableVats + Tutorial.SetStage(1005) trace callback) and WeapAutoEquip (equips baton on first pickup regardless of currently held weapon, FavoriteSlot=2, 0.5 s Timer 10 -> DrawWeapon).}
     if IsFix1OnlyPortTest() || akBaseItem == None
         return
     endif
@@ -6113,20 +6121,17 @@ Function HandleMQ102BatonTake(Form akBaseItem, int aiItemCount)
     Actor player = Game.GetPlayer()
     if !vatsUnlockedByBaton
         vatsUnlockedByBaton = true
-        Trace("BatonTutorial vats_unlocked=true stage=" + GetStage())
+        Trace("BatonTutorial vats_unlocked=true tutorial_stage=1005 callback=Tutorial.SetStage(1005) quest_record=unported stage=" + GetStage())
     endif
     bool firstPickup = false
     bool autoEquipped = false
     if !playerHasEquippedBaton && player != None
         playerHasEquippedBaton = true
         firstPickup = true
-        bool unarmed = player.GetEquippedWeapon() == None && !player.IsEquipped(akBaseItem)
+        player.EquipItem(akBaseItem, False, False)
+        autoEquipped = player.IsEquipped(akBaseItem)
         player.MarkItemAsFavorite(akBaseItem, 2)
-        if unarmed
-            player.EquipItem(akBaseItem, False, False)
-            autoEquipped = player.IsEquipped(akBaseItem)
-            StartTimer(0.5, 10)
-        endif
+        StartTimer(0.5, 10)
     endif
     Trace("baton picked item=" + akBaseItem + " count=" + aiItemCount + " first=" + firstPickup + " equipped=" + autoEquipped + " fav_slot=2")
 EndFunction
@@ -6143,7 +6148,7 @@ EndFunction
 
 Function RecoverVaultInteractivesOnLoad(Actor player, int stageNum)
 {FL-02 load guard: re-applies cog-door hidden Open prompt before stage 30 and ensures baton filter is registered on reloaded vault saves.}
-    if player == None || stageNum >= 40
+    if IsFix1OnlyPortTest() || player == None || stageNum >= 40
         return
     endif
     if player.IsInInterior()
@@ -6152,11 +6157,7 @@ Function RecoverVaultInteractivesOnLoad(Actor player, int stageNum)
             ObjectReference cogDoor = Game.GetFormFromFile(CogDoorId, VaultPlugin) as ObjectReference
             if cogDoor != None
                 cogDoorWatchedRef = cogDoor
-                if IsFix1OnlyPortTest()
-                    cogDoorWatchedRef.BlockActivation(True, False)
-                else
-                    cogDoorWatchedRef.BlockActivation(True, True)
-                endif
+                cogDoorWatchedRef.BlockActivation(True, True)
             endif
         endif
     endif
@@ -6164,6 +6165,10 @@ EndFunction
 
 Function RecoverInPodDefrostOnLoad(Actor player)
 {Fix 4 (V-06, D-V111-12, FL-02): recovers an in-pod pre-defrost save across pause-reload, death-reload, and quit-relaunch-load without GetCurrentRealTime skew.}
+    if IsFix1OnlyPortTest()
+        StartTimer(0.1, 8)
+        return
+    endif
     float loadNow = Utility.GetCurrentRealTime()
     podOpenStartedAt = loadNow
     podStepOutStartedAt = loadNow
@@ -6198,7 +6203,7 @@ Function RecoverInPodDefrostOnLoad(Actor player)
 EndFunction
 
 ObjectReference Function EnsureSurfaceCallButton(Actor player)
-{Fix 5 (V-49, D-LIFT-04): resolves and binds OnActivate on hilltop control-pod call button FO4TerrainCore.esm:0x0101247C (base ACTI 0x010A2D6C VltElevatorConButtonStand).}
+{Fix 5 (V-49, D-LIFT-04): resolves and binds OnActivate on the hilltop control-pod call button in FO4TerrainCore.esm (base EDID FO4Core_acti_1a90ca_fallout4).}
     if IsFix1OnlyPortTest() || player == None || !player.Is3DLoaded() || player.IsInInterior()
         return None
     endif

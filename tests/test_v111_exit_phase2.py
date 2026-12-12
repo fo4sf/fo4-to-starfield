@@ -235,6 +235,7 @@ class Fixes2To5AndReloadHardeningTests(unittest.TestCase):
         )
         funcs = (
             "IsFix1OnlyPortTest",
+            "ReleasePodHold",
             "EnsureVaultInteractivesRegistered",
             "RecoverVaultInteractivesOnLoad",
             "ActivateGearDoorConsole",
@@ -253,7 +254,7 @@ class Fixes2To5AndReloadHardeningTests(unittest.TestCase):
             "consoleRegistered, consoleWatchedRef, portConsoleRegistered, portConsoleWatchedRef, consoleOpening, "
             "cogDoorRegistered, cogDoorWatchedRef, pipboyRegistered, pipboyEquipWatchRegistered, pipboyPickedUp, itemWatchRegistered, "
             "pistolPickedLogged, ammoPickedLogged, podPreDefrostAutosaved, podExitStarted, podExitDone, podFellBack, "
-            "podExitPhase, podOpenStartedAt, podStepOutStartedAt, podAnimOpened, podDoorDone, podAnimRef, "
+            "podExitPhase, podOpenStartedAt, podStepOutStartedAt, podAnimOpened, podDoorDone, podAnimRef, podHoldLayer, "
             "mapSetupRunning, batonFilterRegistered, playerHasEquippedBaton, vatsUnlockedByBaton, "
             "surfaceCallButtonRef, surfaceCallButtonReg, leftArrivalPad, returnLiftArmed, returnAsked, "
             "liftPairActive, liftPairTransferPending, surfaceCogWaiting3D, surfaceCogRising, landingAwaitingFadeIn, "
@@ -370,11 +371,14 @@ class Fixes2To5AndReloadHardeningTests(unittest.TestCase):
         ns["RecoverVaultInteractivesOnLoad"](player, 20)
         self.assertIn((True, True), block_calls)
 
-        # Fix-1-only port-test mode keeps legacy BlockActivation(True, False) so Fix 2 is isolated
+        # Fix-1-only port-test mode skips RecoverVaultInteractivesOnLoad and keeps legacy BlockActivation(True, False)
         fix1_only_blocks = []
         cog_door.BlockActivation = lambda b, hide=False: fix1_only_blocks.append((b, hide))
         fix1_glob.GetValue = lambda: 1.0
         ns["RecoverVaultInteractivesOnLoad"](player, 20)
+        self.assertEqual(fix1_only_blocks, [])
+        ns["cogDoorRegistered"] = False
+        ns["EnsureVaultInteractivesRegistered"]()
         self.assertEqual(fix1_only_blocks, [(True, False)])
         fix1_glob.GetValue = lambda: 0.0
         cog_door.BlockActivation = lambda b, hide=False: block_calls.append((b, hide))
@@ -387,7 +391,7 @@ class Fixes2To5AndReloadHardeningTests(unittest.TestCase):
         self.assertEqual(notifs, [])
         self.assertEqual(logs.count("catwalk hint shown"), 1)
 
-    def test_fix3_baton_pickup_auto_equips_favorites_slot2_draws_once_when_unarmed_and_preserves_armed_weapon(self):
+    def test_fix3_baton_pickup_ports_weapautoequip_regardless_of_held_weapon_and_does_not_reequip_second(self):
         code = self._compile_vault_and_call_button_harness()
         logs, filters, timers, favs, draws, equips = [], [], [], [], [], []
         baton_base = object()
@@ -429,34 +433,50 @@ class Fixes2To5AndReloadHardeningTests(unittest.TestCase):
         ns["RegisterVaultBatonFilter"](player)
         self.assertEqual(filters, [baton_base])
 
-        # 1) First baton pickup while unarmed -> EquipItem + MarkItemAsFavorite(..., 2) + Timer 10 -> DrawWeapon()
+        # 1) First baton pickup while unarmed -> EquipItem + MarkItemAsFavorite(..., 2) + Timer 10 -> DrawWeapon() + Tutorial:1005 hook
         ns["OnItemAdded"](player, baton_base, 1, None, None, 0)
         self.assertEqual(equips, [(baton_base, False, False)])
+        self.assertIs(equipped_weapon[0], baton_base)
         self.assertEqual(favs, [(baton_base, 2)])
         self.assertEqual(timers, [(0.5, 10)])
         self.assertTrue(ns["playerHasEquippedBaton"])
         self.assertTrue(ns["vatsUnlockedByBaton"])
+        self.assertTrue(any("callback=Tutorial.SetStage(1005)" in m for m in logs), logs)
         ns["DrawEquippedBatonAfterPickup"](player)
         self.assertEqual(draws, ["draw"])
 
-        # 2) Second baton pickup -> does not re-equip or re-timer
+        # 2) Second baton pickup -> does not re-equip, re-favorite, or re-timer
         ns["OnItemAdded"](player, baton_base, 1, None, None, 0)
         self.assertEqual(len(equips), 1)
+        self.assertEqual(len(favs), 1)
         self.assertEqual(len(timers), 1)
 
-        # 3) Fresh player already holding 10mm pistol -> baton marks favorite slot 2 + unlocks VATS without overwriting weapon
+        # 3) D-RULE-11 FO4 WeapAutoEquip parity: player ALREADY holding 10mm pistol -> first baton pickup STILL equips baton!
         ns["playerHasEquippedBaton"] = False
         ns["vatsUnlockedByBaton"] = False
         equipped_weapon[0] = pistol_base
         equips.clear()
         favs.clear()
         timers.clear()
+        draws.clear()
+        logs.clear()
         ns["OnItemAdded"](player, baton_base, 1, None, None, 0)
-        self.assertEqual(equips, [])
+        self.assertEqual(equips, [(baton_base, False, False)])
+        self.assertIs(equipped_weapon[0], baton_base)
         self.assertEqual(favs, [(baton_base, 2)])
-        self.assertEqual(timers, [])
+        self.assertEqual(timers, [(0.5, 10)])
         self.assertTrue(ns["playerHasEquippedBaton"])
         self.assertTrue(ns["vatsUnlockedByBaton"])
+        self.assertTrue(any("callback=Tutorial.SetStage(1005)" in m for m in logs), logs)
+        ns["DrawEquippedBatonAfterPickup"](player)
+        self.assertEqual(draws, ["draw"])
+
+        # 4) Second pickup after switching back to 10mm pistol -> must NOT re-equip baton!
+        equipped_weapon[0] = pistol_base
+        ns["OnItemAdded"](player, baton_base, 1, None, None, 0)
+        self.assertEqual(len(equips), 1)
+        self.assertIs(equipped_weapon[0], pistol_base)
+        self.assertEqual(len(timers), 1)
 
     def test_fix4_pre_defrost_autosave_respects_map_setup_and_recovers_defrost_after_reload_and_relaunch(self):
         code = self._compile_vault_and_call_button_harness()
@@ -624,6 +644,237 @@ class Fixes2To5AndReloadHardeningTests(unittest.TestCase):
         self.assertAlmostEqual(player.pos[0], -1267.781 - 1200.0, places=3)
         self.assertAlmostEqual(player.pos[2], 128.11, places=3)
         self.assertEqual(rides, [True])
+
+    def test_fix1_only_port_test_gates_off_all_fixes_2_to_5_and_preserves_baseline_behaviour(self):
+        code = self._compile_vault_and_call_button_harness()
+        logs, notifs, block_calls, regs, filters = [], [], [], [], []
+        chargen_calls, autosaves, timers, equips, favs, draws, ammo_adds = [], [], [], [], [], [], []
+        pod_plays, pod_deletes, cog_plays, disabled_box, rides = [], [], [], [], []
+        cur_stage = [20]
+        fix1_glob = SimpleNamespace(GetValue=lambda: 1.0)
+        baton_base = object()
+        pistol_base = object()
+        ammo_base = object()
+        host_world = object()
+        btn_base = object()
+        btn_ref = exit_arrival.Reference(host_world, (-2459.9692, -1396.0358, 128.6167), form_id=0x0401247C)
+        cog_ref = exit_arrival.Reference(host_world, PAD, form_id=0x0401247A)
+        cog_ref.PlayAnimation = lambda clip: (cog_plays.append(clip), True)[1]
+        pod_ref = SimpleNamespace(Is3DLoaded=lambda: True, PlayAnimation=lambda ev: (pod_plays.append(ev), True)[1])
+        static_pod = SimpleNamespace(disabled=False, IsDisabled=lambda: static_pod.disabled, DisableNoWait=lambda: setattr(static_pod, "disabled", True))
+        cog_door = SimpleNamespace(
+            open_state=3,
+            GetFormID=lambda: 0x0200126D,
+            GetPositionX=lambda: -51.1, GetPositionY=lambda: 0.0, GetPositionZ=lambda: 0.0,
+            GetOpenState=lambda: cog_door.open_state,
+            SetOpen=lambda flag: setattr(cog_door, "open_state", 1 if flag else 3),
+            BlockActivation=lambda b, hide=False: block_calls.append((b, hide)),
+        )
+        console_ref = SimpleNamespace(GetFormID=lambda: 0x0A000819, GetPositionX=lambda: -54.36, GetPositionY=lambda: -1.81, GetPositionZ=lambda: 1.75)
+        pip_ref = SimpleNamespace(GetFormID=lambda: 0x0A00080F, GetPositionX=lambda: -55.05, GetPositionY=lambda: -0.92, GetPositionZ=lambda: 0.78)
+        equipped_weapon = [None]
+        player = exit_arrival.Reference(host_world, (-2460.5, -1396.5, 128.11), form_id=0x14)
+        player.interior = True
+        player.IsDead = lambda: False
+        player.GetEquippedWeapon = lambda idx=0: equipped_weapon[0]
+        player.IsEquipped = lambda item: equipped_weapon[0] is item
+        player.EquipItem = lambda item, prev=False, sil=False: (equips.append((item, prev, sil)), equipped_weapon.__setitem__(0, item))
+        player.MarkItemAsFavorite = lambda item, slot=-1: favs.append((item, slot))
+        player.DrawWeapon = lambda: draws.append("draw")
+        player.AddItem = lambda item, cnt, sil=False: ammo_adds.append((item, cnt, sil))
+
+        def get_form(fid, plg):
+            if (fid, plg) == (0x000802, "FO4SFExitFloor.esm"):
+                return fix1_glob
+            if (fid, plg) == (0x126D, "FO4Port.esm"):
+                return cog_door
+            if (fid, plg) == (0x00089A, "FO4SFCoreValues.esm"):
+                return baton_base
+            if (fid, plg) == (0x000801, "FO4SFVaultPod.esm"):
+                return pod_ref
+            if (fid, plg) == (0x001617, "FO4Port.esm"):
+                return static_pod
+            if (fid, plg) == (0x01247C, "FO4TerrainCore.esm"):
+                return btn_ref
+            if (fid, plg) == (0x0A2D6C, "FO4TerrainCore.esm"):
+                return btn_base
+            return None
+
+        hold_layer = SimpleNamespace(Delete=lambda: pod_deletes.append("deleted"))
+        ns = self._base_state_defaults()
+        ns.update(
+            _PStr=exit_arrival._PStr,
+            Trace=lambda m: logs.append(str(m)),
+            Debug=SimpleNamespace(Notification=lambda m: notifs.append(str(m))),
+            Game=SimpleNamespace(
+                GetPlayer=lambda: player,
+                GetFormFromFile=get_form,
+                SetInChargen=lambda a, b, c: chargen_calls.append((a, b, c)),
+                RequestAutoSave=lambda: autosaves.append("autosave"),
+                FindClosestReferenceOfType=lambda *_: btn_ref,
+            ),
+            Utility=SimpleNamespace(Wait=lambda *_: None, GetCurrentRealTime=lambda: 12.0),
+            RegisterForRemoteEvent=lambda r, ev: regs.append((r, ev)),
+            UnregisterForRemoteEvent=lambda *_: None,
+            AddInventoryEventFilter=lambda f: filters.append(f),
+            StartTimer=lambda s, tid: timers.append((s, tid)),
+            CancelTimer=lambda *_: None,
+            RegisterForAnimationEvent=lambda *_: None,
+            UnregisterForAnimationEvent=lambda *_: None,
+            EnsureLoadHookRegistered=lambda *_: None,
+            HoldInPod=lambda *_: None,
+            PodFallback=lambda *_: None,
+            PodAnimReady=lambda: True,
+            StandsInVault=lambda _p: True,
+            GetStage=lambda: cur_stage[0],
+            AdvanceTo=lambda st, _by="": cur_stage.__setitem__(0, st),
+            SyncPipboyOwnedWornState=lambda *_: True,
+            HandlePipboyPickup=lambda *_: None,
+            ResolveHostWorld=lambda: host_world,
+            EnsureSurfaceLiftCog=lambda _p: cog_ref,
+            GetPairCogState=lambda _id: "B",
+            SendSurfaceCogToTop=lambda c, t, by: cog_plays.append("StateA_Idle"),
+            DisableHilltopFloorBox=lambda why: disabled_box.append(why),
+            ShowPausedExitLiftMenu=lambda *_: 0,
+            PutPlayerOnArrivalPad=lambda *_: None,
+            StartPairedLiftRide=lambda p, desc: (rides.append(desc), True)[1],
+            PipboyCorpseRef=pip_ref,
+            GearDoorConsoleRef=console_ref,
+            ConsoleRefId=0,
+            CogDoorId=0x126D,
+            VaultPlugin="FO4Port.esm",
+            VaultPistolBase=None,
+            VaultPistolId=0,
+            VaultAmmoBase=ammo_base,
+            VaultAmmoCount=48,
+            PipboyAcquiredGlobal=SimpleNamespace(GetValue=lambda: 1.0),
+            TestModeGlobal=None,
+            NoPipboyMsg=SimpleNamespace(Show=lambda: 0),
+            ReturnMessage=None,
+            ActiveLiftPairId="fo4.vault111_exit",
+            PodAnimPlugin="FO4SFVaultPod.esm",
+            PodAnimRefId=0x000801,
+            PodStaticRefPlugin="FO4Port.esm",
+            PodStaticRefId=0x001617,
+            PodOpenEvent="Play01",
+            ArrivalX=-1267.781,
+            ArrivalY=1293.075,
+            ArrivalZ=128.11,
+            CorePlugin="FO4TerrainCore.esm",
+            MergeOffsetX=-1200.0,
+            MergeOffsetY=-2700.0,
+            podHoldLayer=hold_layer,
+        )
+        exec(code, ns)
+        self.assertTrue(ns["IsFix1OnlyPortTest"]())
+
+        # Fix 2 OFF: BlockActivation keeps legacy (True, False), RecoverVaultInteractivesOnLoad is a no-op,
+        # and ActivateGearDoorConsole keeps the baseline V4 Debug.Notification toast!
+        ns["EnsureVaultInteractivesRegistered"]()
+        self.assertEqual(block_calls, [(True, False)])
+        self.assertEqual(filters, [])  # Fix 3 baton filter NOT added
+        block_calls.clear()
+        ns["RecoverVaultInteractivesOnLoad"](player, 20)
+        self.assertEqual(block_calls, [])
+        ns["OnActivate"](console_ref, player)
+        self.assertEqual(cur_stage[0], 30)
+        self.assertEqual(notifs, ["Vault door open - follow the catwalk to the elevator platform."])
+
+        # Fix 3 OFF & OnItemAdded preserves baseline VaultPistolBase == None guard!
+        ns["OnItemAdded"](player, ammo_base, 12, None, None, 0)
+        self.assertEqual(ammo_adds, [])
+        self.assertFalse(ns["ammoPickedLogged"])
+        ns["OnItemAdded"](player, baton_base, 1, None, None, 0)
+        self.assertEqual(equips, [])
+        self.assertEqual(favs, [])
+        self.assertFalse(ns["playerHasEquippedBaton"])
+        self.assertFalse(ns["vatsUnlockedByBaton"])
+        # Even with VaultPistolBase populated, baton pickup is still OFF in Fix1Only!
+        ns["VaultPistolBase"] = pistol_base
+        ns["OnItemAdded"](player, baton_base, 1, None, None, 0)
+        self.assertEqual(equips, [])
+        self.assertEqual(favs, [])
+        self.assertEqual(timers, [])
+        equipped_weapon[0] = baton_base
+        ns["DrawEquippedBatonAfterPickup"](player)
+        self.assertEqual(draws, [])
+
+        # Fix 4 OFF: pre-defrost save skipped, ReleasePodHold does NOT call SetInChargen(false,false,false),
+        # and RecoverInPodDefrostOnLoad falls back strictly to baseline StartTimer(0.1, 8)!
+        ns["RequestPreDefrostInPodAutosave"](player)
+        self.assertEqual(autosaves, [])
+        self.assertEqual(chargen_calls, [])
+        self.assertFalse(ns["podPreDefrostAutosaved"])
+        ns["ReleasePodHold"]()
+        self.assertEqual(pod_deletes, ["deleted"])
+        self.assertIsNone(ns["podHoldLayer"])
+        self.assertEqual(chargen_calls, [])
+        ns["podOpenStartedAt"] = 250.0
+        ns["podExitPhase"] = 1
+        ns["RecoverInPodDefrostOnLoad"](player)
+        self.assertEqual(ns["podOpenStartedAt"], 250.0)
+        self.assertEqual(pod_plays, [])
+        self.assertFalse(static_pod.disabled)
+        self.assertEqual(timers, [(0.1, 8)])
+
+        # Fix 5 OFF: surface call button neither registers nor triggers even if surfaceCallButtonRef were set!
+        player.interior = False
+        self.assertIsNone(ns["EnsureSurfaceCallButton"](player))
+        self.assertNotIn((btn_ref, "OnActivate"), regs)
+        ns["surfaceCallButtonRef"] = btn_ref
+        ns["OnActivate"](btn_ref, player)
+        ns["HandleSurfaceCallButtonActivate"](player)
+        self.assertEqual(cog_plays, [])
+        self.assertEqual(disabled_box, [])
+        self.assertEqual(rides, [])
+
+    def test_full_mode_release_pod_hold_clears_chargen_and_on_item_added_runs_baton_without_pistol_base(self):
+        code = self._compile_vault_and_call_button_harness()
+        chargen_calls, pod_deletes, equips, favs, timers, logs = [], [], [], [], [], []
+        fix1_glob = SimpleNamespace(GetValue=lambda: 0.0)
+        baton_base = object()
+        equipped_weapon = [None]
+        player = SimpleNamespace(
+            IsDead=lambda: False,
+            Is3DLoaded=lambda: True,
+            GetEquippedWeapon=lambda idx=0: equipped_weapon[0],
+            IsEquipped=lambda item: equipped_weapon[0] is item,
+            EquipItem=lambda item, prev=False, sil=False: (equips.append((item, prev, sil)), equipped_weapon.__setitem__(0, item)),
+            MarkItemAsFavorite=lambda item, slot=-1: favs.append((item, slot)),
+        )
+
+        def get_form(fid, plg):
+            if (fid, plg) == (0x000802, "FO4SFExitFloor.esm"):
+                return fix1_glob
+            if (fid, plg) == (0x00089A, "FO4SFCoreValues.esm"):
+                return baton_base
+            return None
+
+        ns = self._base_state_defaults()
+        ns.update(
+            _PStr=exit_arrival._PStr,
+            Trace=lambda m: logs.append(str(m)),
+            Game=SimpleNamespace(
+                GetPlayer=lambda: player,
+                GetFormFromFile=get_form,
+                SetInChargen=lambda a, b, c: chargen_calls.append((a, b, c)),
+            ),
+            StartTimer=lambda s, tid: timers.append((s, tid)),
+            GetStage=lambda: 20,
+            VaultPistolBase=None,
+            VaultAmmoBase=None,
+            podHoldLayer=SimpleNamespace(Delete=lambda: pod_deletes.append("deleted")),
+        )
+        exec(code, ns)
+
+        ns["ReleasePodHold"]()
+        self.assertEqual(pod_deletes, ["deleted"])
+        self.assertEqual(chargen_calls, [(False, False, False)])
+
+        ns["OnItemAdded"](player, baton_base, 1, None, None, 0)
+        self.assertEqual(equips, [(baton_base, False, False)])
+        self.assertEqual(favs, [(baton_base, 2)])
+        self.assertEqual(timers, [(0.5, 10)])
 
 
 if __name__ == "__main__":
