@@ -4430,7 +4430,7 @@ Event ObjectReference.OnItemAdded(ObjectReference akSender, Form akBaseItem, int
     if IsFix1OnlyPortTest() && VaultPistolBase == None
         return
     endif
-    if VaultPistolBase != None && akBaseItem == VaultPistolBase
+    if akBaseItem == VaultPistolBase
         if !pistolPickedLogged
             pistolPickedLogged = true
             Actor player = Game.GetPlayer()
