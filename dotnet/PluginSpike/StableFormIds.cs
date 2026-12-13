@@ -44,7 +44,7 @@ public static class StableFormIds
         try
         {
             var bytes = JsonSerializer.SerializeToUtf8Bytes(
-                ids.OrderBy(kv => kv.Value).ToDictionary(kv => kv.Key, kv => kv.Value),
+                ids.OrderBy(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal).ToDictionary(kv => kv.Key, kv => kv.Value),
                 new JsonSerializerOptions { WriteIndented = true });
             using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {

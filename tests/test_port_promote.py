@@ -194,7 +194,7 @@ class FurnitureTests(unittest.TestCase):
         it = doc["items"][0]
         self.assertEqual(li["edid"], it["edid"])
         self.assertEqual((it["name"], it["value"], it["weight"]), (li["name"], li["value"], li["weight"]))
-        self.assertEqual(it["name"], "Duct Tape")
+        self.assertEqual((it["name"], it["value"], it["weight"]), ("Duct Tape", 12, 0.25))
 
 
 if __name__ == "__main__":

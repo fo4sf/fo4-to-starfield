@@ -61,6 +61,8 @@ def checkpoint_signature(a):
         sig["spec_mask_roughness"] = True
     if getattr(a, "mass_scale", 1.0) != 1.0:            # scaled masses differ; default 1.0 keeps existing checkpoints valid
         sig["mass_scale"] = a.mass_scale
+    if getattr(a, "allow_scol_clone_fallback", False):  # opt-in 0-ONAM SCOL clone fallback; off keeps checkpoints valid
+        sig["allow_scol_clone_fallback"] = True
     caps = textures.parse_texture_caps(getattr(a, "max_texture", ""))
     if caps:                                            # capped outputs differ; no cap keeps existing checkpoints valid
         sig["max_texture"] = caps
@@ -641,6 +643,8 @@ def main(argv=None):
                          "stay rough; default off (the gloss alone, as every build so far)")
     ap.add_argument("--mass-scale", type=float, default=1.0,
                     help="scale FO4 dynamic body masses (playtest row 26: FO4 small items 2-10x Starfield; try 0.2-0.5 so grab works)")
+    ap.add_argument("--allow-scol-clone-fallback", action="store_true",
+                    help="off by default: opt-in parent-mesh fallback for unbaked 0-ONAM StaticCollection clones missing from archives")
     a = ap.parse_args(raw_argv)
     if not re.fullmatch(r"[a-z0-9_]+", a.prefix):
         ap.error("--prefix: lower-case letters, digits and _ only")
@@ -693,6 +697,17 @@ def main(argv=None):
             cell = json.load(f)
         if hasattr(src, "register_mesh_fallbacks"):
             src.register_mesh_fallbacks(scol_fallbacks(cell))
+            if getattr(a, "allow_scol_clone_fallback", False):
+                esm_paths = pipeline.discover_esm_paths(a.fo4_data, a.extra_data, dlc_plugins=dlc_plugins)
+                if esm_paths and hasattr(src, "has_mesh"):
+                    src.register_mesh_fallbacks(
+                        pipeline.scol_clone_fallbacks(
+                            cell.get("refs") or [],
+                            esm_paths,
+                            has_mesh_fn=src.has_mesh,
+                            allow_clone_fallback=True,
+                        )
+                    )
         names = cell_candidates(cell, set(a.types.split(",")))
         load_models = teleport_models(cell)
         static_models = static_body_models(cell)

@@ -983,13 +983,27 @@ Console.WriteLine("Door name checks passed.");
                 "000A10 XTEL coordinates, angles, flags or persistence wrong");
         }
 
-        // Repeat build with same formids.json allocates zero new FormIDs.
+        // Repeat build with same formids.json allocates zero new FormIDs and preserves optional refr_edids.json.
         var mapBefore = File.ReadAllText(Path.Combine(outDir, "formids.json"));
+        File.WriteAllText(Path.Combine(outDir, "refr_edids.json"),
+            JsonSerializer.Serialize(new Dictionary<string, string> { ["REFR:FO4Port_CellA:000A03:Fallout4.esm"] = "FO4Port_SynthNamedDoorRef" }));
         File.Delete(Path.Combine(outDir, "FO4Port.esm"));
         Console.SetOut(new StringWriter());
         typeof(InteractiveFidelityPass).Assembly.EntryPoint!.Invoke(null, new object[] { runArgs });
         Console.SetOut(stdout);
         Require(File.ReadAllText(Path.Combine(outDir, "formids.json")) == mapBefore, "repeat interactive-fidelity build changed formids.json");
+        var masters2 = new Cache<IModMasterStyledGetter, ModKey>(x => x.ModKey);
+        masters2.Set(new KeyedMasterStyle(ModKey.FromNameAndExtension("Starfield.esm"), MasterStyle.Full));
+        using (var written2 = StarfieldMod.CreateFromBinaryOverlay(Path.Combine(outDir, "FO4Port.esm"), release,
+            new BinaryReadParameters { MasterFlagsLookup = masters2 }))
+        {
+            var ids2 = StableFormIds.Load(Path.Combine(outDir, "formids.json"));
+            var a03Id = ids2["REFR:FO4Port_CellA:000A03:Fallout4.esm"];
+            var allRefs2 = written2.Cells.Records.SelectMany(b => b.SubBlocks).SelectMany(s => s.Cells)
+                .SelectMany(c => c.Persistent.OfType<IPlacedObjectGetter>().Concat(c.Temporary.OfType<IPlacedObjectGetter>()));
+            var namedRef = allRefs2.Single(r => r.FormKey.ID == a03Id);
+            Require(namedRef.EditorID == "FO4Port_SynthNamedDoorRef", $"expected preserved REFR EditorID, got '{namedRef.EditorID}'");
+        }
     }
     finally { Console.SetOut(stdout); Directory.Delete(fidDir, true); }
 }

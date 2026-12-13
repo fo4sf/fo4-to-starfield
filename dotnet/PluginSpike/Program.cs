@@ -261,6 +261,11 @@ var lightCfgPath = Path.Combine(outDir, "lighting.json");
 var lightCfg = File.Exists(lightCfgPath)
     ? JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, string>>>(File.ReadAllText(lightCfgPath))!
     : new Dictionary<string, Dictionary<string, string>>();
+// Optional per-reference EditorID preservation sidecar: <output dir>/refr_edids.json = { "REFR:<cell>:<src>": "<EditorID>" }.
+var refrEdidsPath = Path.Combine(outDir, "refr_edids.json");
+var refrEdids = File.Exists(refrEdidsPath)
+    ? JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(refrEdidsPath))!
+    : new Dictionary<string, string>();
 string Setting(string cell, string key, string fallback) =>
     lightCfg.TryGetValue(cell, out var c) && c.TryGetValue(key, out var v) ? v
     : lightCfg.TryGetValue("*", out var d) && d.TryGetValue(key, out var w) ? w
@@ -374,6 +379,8 @@ foreach (var cdoc in cellDocs)
             obj.MajorRecordFlagsRaw |= 0x400;                                              // Persistent, as TeleportLinks.MakePersistent
         }
         else cell.Temporary.Add(obj);
+        if (refrEdids.TryGetValue($"REFR:{cellName}:{src}", out var refEdid) && !string.IsNullOrEmpty(refEdid))
+            obj.EditorID = refEdid;
         placedBySource[src] = (obj, cell);
     }
     var cid = cell.FormKey.ID;

@@ -68,6 +68,7 @@ public sealed class Promotions : IDisposable
         model.ToLowerInvariant() + "|" + string.Join(",",
             e.EnumerateObject()
              .Where(p => p.Name is not ("src" or "model" or "source_formkey"))
+             .OrderBy(p => p.Name, StringComparer.Ordinal)
              .Select(p => p.Name + "=" + p.Value.GetRawText()));
 
     static string? OneLine(JsonElement e, string k, bool optional)

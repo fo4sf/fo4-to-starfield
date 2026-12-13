@@ -8,11 +8,13 @@ Each shape uses its own material; materials/textures are converted once and cach
 back to a placeholder material (tier T1) instead of failing the asset. Needs numpy and texconv.
 """
 import hashlib
+import mmap
 import os
 import re
 import struct
 import tempfile
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Sequence
+import zlib
 
 from . import ba2 as ba2mod
 from . import convert_material as cm
@@ -220,6 +222,194 @@ def scol_archive_path(base_formkey: str) -> Optional[str]:
     return f"meshes/scol/{plugin.lower()}/cm{int(hex_part, 16):08x}.nif"
 
 
+def discover_esm_paths(fo4_data: str, extra_dirs=(), dlc_plugins=None) -> List[str]:
+    """Locate base Fallout4.esm plus non-excluded DLC*.esm files across fo4_data and extra_dirs in load order,
+    deduplicated case-insensitively by filename (always skipping DLCUltraHighResolution.esm)."""
+    stems = parse_dlc_plugins(dlc_plugins)
+    dirs = [d for d in [fo4_data] + list(extra_dirs or ()) if d and os.path.isdir(d)]
+    out: List[str] = []
+    seen = set()
+
+    def _add(path: str) -> None:
+        key = os.path.basename(path).lower()
+        if key not in seen and os.path.isfile(path):
+            seen.add(key)
+            out.append(path)
+
+    for d in dirs:
+        for fn in sorted(os.listdir(d)):
+            if fn.lower() == "fallout4.esm":
+                _add(os.path.join(d, fn))
+    dlc_by_low: Dict[str, str] = {}
+    for d in dirs:
+        for fn in sorted(os.listdir(d)):
+            low = fn.lower()
+            if low.endswith(".esm") and low.startswith("dlc") and not is_excluded_dlc_name(low):
+                dlc_by_low.setdefault(low, os.path.join(d, fn))
+    if stems is None:
+        for low in sorted(dlc_by_low):
+            _add(dlc_by_low[low])
+    else:
+        for stem in stems:
+            low = stem + ".esm"
+            if low in dlc_by_low:
+                _add(dlc_by_low[low])
+    return out
+
+
+def _scan_scol_records(esm_path: str) -> List[dict]:
+    """Read top-level SCOL records from a Fallout 4 ESM (pure stdlib, handles compressed records and XXXX sizes)."""
+    recs: List[dict] = []
+    if not esm_path or not os.path.isfile(esm_path):
+        return recs
+    plugin = os.path.basename(esm_path)
+    if os.path.getsize(esm_path) < 24:
+        return recs
+    with open(esm_path, "rb") as f:
+        buf = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+        try:
+            n = len(buf)
+            if bytes(buf[:4]) != b"TES4":
+                return recs
+            tes4_sz = struct.unpack_from("<I", buf, 4)[0]
+            off = 24 + tes4_sz
+            scol_start = scol_end = None
+            while off + 24 <= n:
+                sig = bytes(buf[off:off + 4])
+                sz = struct.unpack_from("<I", buf, off + 4)[0]
+                if sig == b"GRUP":
+                    if sz < 24:
+                        break
+                    if bytes(buf[off + 8:off + 12]) == b"SCOL" and struct.unpack_from("<I", buf, off + 12)[0] == 0:
+                        scol_start, scol_end = off + 24, min(off + sz, n)
+                        break
+                    off += sz
+                else:
+                    off += 24 + sz
+            if scol_start is None:
+                return recs
+            p = scol_start
+            while p + 24 <= scol_end:
+                sig = bytes(buf[p:p + 4])
+                sz, flags, fid = struct.unpack_from("<III", buf, p + 4)
+                if sig == b"GRUP":
+                    if sz < 24:
+                        break
+                    p += sz
+                    continue
+                rec_end = p + 24 + sz
+                if sig == b"SCOL" and not (flags & 0x00000020) and rec_end <= scol_end:
+                    payload = bytes(buf[p + 24:rec_end])
+                    if flags & 0x00040000:
+                        if len(payload) < 4:
+                            p = rec_end
+                            continue
+                        try:
+                            payload = zlib.decompress(payload[4:])
+                        except zlib.error:
+                            p = rec_end
+                            continue
+                    edid, modl, obnd, has_parts = "", "", None, False
+                    sp, sn, big = 0, len(payload), None
+                    while sp + 6 <= sn:
+                        sub = payload[sp:sp + 4]
+                        ssz = struct.unpack_from("<H", payload, sp + 4)[0]
+                        sp += 6
+                        if big is not None:
+                            ssz, big = big, None
+                        if sub == b"XXXX" and ssz == 4 and sp + 4 <= sn:
+                            big = struct.unpack_from("<I", payload, sp)[0]
+                            sp += 4
+                            continue
+                        sdata = payload[sp:sp + ssz]
+                        sp += ssz
+                        if sub == b"EDID":
+                            edid = sdata.split(b"\0", 1)[0].decode("cp1252", "replace")
+                        elif sub == b"MODL":
+                            modl = sdata.split(b"\0", 1)[0].decode("cp1252", "replace")
+                        elif sub == b"OBND" and len(sdata) >= 12:
+                            obnd = struct.unpack_from("<6h", sdata, 0)
+                        elif sub == b"ONAM":
+                            has_parts = True
+                    fk = f"{fid & 0xFFFFFF:06X}:{plugin}"
+                    norm_modl = ("meshes/" + modl.replace("\\", "/").lstrip("/").lower()) if modl else ""
+                    recs.append({
+                        "formkey": fk,
+                        "edid": edid,
+                        "modl": norm_modl,
+                        "canon": scol_archive_path(fk),
+                        "obnd": obnd,
+                        "has_parts": has_parts,
+                    })
+                p = rec_end
+        finally:
+            buf.close()
+    return recs
+
+
+def scol_clone_fallbacks(
+    refs: Sequence[dict],
+    esm_paths: Sequence[str],
+    has_mesh_fn: Optional[Callable[[str], bool]] = None,
+    *,
+    allow_clone_fallback: bool = False,
+) -> Dict[str, str]:
+    """Opt-in fallback (off by default) for unbaked empty-part (0 ONAM) StaticCollection clones whose combined
+    CM*.NIF was omitted from archives: when `allow_clone_fallback=True`, matches their non-zero OBND bounding box
+    and strict '_<ParentEDID>' suffix to a unique populated parent SCOL whose mesh exists in the loaded archives
+    (1-to-1 unambiguous only; never guesses empty OBND or ambiguous matches)."""
+    if not allow_clone_fallback or not refs or not esm_paths:
+        return {}
+    unresolved: Dict[str, set] = {}
+    for r in refs:
+        if r.get("type") != "StaticCollection" or not r.get("model") or not r.get("base_formkey"):
+            continue
+        modl = "meshes/" + r["model"].replace("\\", "/").lstrip("/").lower()
+        if has_mesh_fn is not None and has_mesh_fn(modl):
+            continue
+        canon = scol_archive_path(r["base_formkey"])
+        if has_mesh_fn is not None and canon and has_mesh_fn(canon):
+            continue
+        unresolved.setdefault(modl, set()).add(r["base_formkey"].strip().casefold())
+    if not unresolved:
+        return {}
+
+    by_fk: Dict[str, dict] = {}
+    parents_by_obnd: Dict[tuple, List[tuple]] = {}
+    for esm in esm_paths:
+        for rec in _scan_scol_records(esm):
+            by_fk[rec["formkey"].casefold()] = rec
+            if not rec["has_parts"] or not rec["edid"] or not rec["obnd"] or not any(rec["obnd"]):
+                continue
+            target = None
+            if has_mesh_fn is None:
+                target = rec["modl"] or rec["canon"]
+            else:
+                if rec["modl"] and has_mesh_fn(rec["modl"]):
+                    target = rec["modl"]
+                elif rec["canon"] and has_mesh_fn(rec["canon"]):
+                    target = rec["canon"]
+            if target:
+                parents_by_obnd.setdefault(rec["obnd"], []).append((rec["edid"].lower(), target))
+
+    out: Dict[str, str] = {}
+    for modl, fks in sorted(unresolved.items()):
+        if len(fks) != 1:
+            continue
+        rec = by_fk.get(next(iter(fks)))
+        if not rec or rec["has_parts"] or not rec["edid"] or not rec["obnd"] or not any(rec["obnd"]):
+            continue
+        rec_edid = rec["edid"].lower()
+        targets = {
+            target
+            for parent_edid, target in parents_by_obnd.get(rec["obnd"], ())
+            if rec_edid.endswith("_" + parent_edid) and target != modl
+        }
+        if len(targets) == 1:
+            out[modl] = next(iter(targets))
+    return out
+
+
 class Fo4Archives:
     def __init__(self, data_dir: str, extra_dirs=(), dlc_plugins=None):
         """Fallout4 - *.ba2 from data_dir, then (extra_dirs, e.g. a DLC's own Data folder) every DLC*.ba2 there
@@ -269,6 +459,16 @@ class Fo4Archives:
         for src_name, dst_name in (fallbacks or {}).items():
             if src_name and dst_name:
                 self.mesh_fallbacks[self._norm_mesh_key(src_name)] = self._norm_mesh_key(dst_name)
+
+    def has_mesh(self, name: str) -> bool:
+        """True if `name` exists directly in the loaded mesh archives or via a registered fallback."""
+        if any(a.find(name) is not None for a in self.meshes):
+            return True
+        if self.mesh_fallbacks:
+            alt = self.mesh_fallbacks.get(self._norm_mesh_key(name))
+            if alt and any(a.find(alt) is not None for a in self.meshes):
+                return True
+        return False
 
     def mesh(self, name):
         raw = self._read(self.meshes, name)

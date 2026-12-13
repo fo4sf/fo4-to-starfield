@@ -558,7 +558,7 @@ def add_interior_navmeshes(
     own_index = len(plugin.masters())
     own_hi = own_index << 24
     _ver, _nrec_before, next_id = plugin.hedr()
-    next_id = max(next_id, plugin.own_max(own_index) + 1)
+    next_id = max(next_id, plugin.own_max(own_index) + 1, max((int(v) for v in ids.values()), default=0x7FF) + 1)
 
     # Identify all DOOR base FormIDs in the port plugin.
     door_bases: Set[int] = set()
@@ -602,6 +602,7 @@ def add_interior_navmeshes(
     taken_local: Set[int] = {
         rec.fid & 0xFFFFFF for rec, _p in plugin.walk() if (rec.fid >> 24) == own_index
     }
+    reserved_local: Set[int] = set(taken_local) | {int(v) for v in ids.values()}
     all_new_nvmis: List[navm.Nvmi] = []
     cells_report: Dict[str, dict] = {}
     skipped_existing: List[str] = []
@@ -620,15 +621,16 @@ def add_interior_navmeshes(
         navm_fid_map: Dict[int, int] = {}
         for fo4_navm_fid in sorted(fcell["navms"].keys()):
             key = f"NAVM:{sf_cell_edid}:{fo4_navm_fid & 0xFFFFFF:06X}"
-            if key in ids and ids[key] not in taken_local:
+            if key in ids and int(ids[key]) not in taken_local:
                 local_id = int(ids[key])
             else:
-                while next_id in taken_local:
+                while next_id in reserved_local:
                     next_id += 1
                 local_id = next_id
                 next_id += 1
                 ids[key] = local_id
             taken_local.add(local_id)
+            reserved_local.add(local_id)
             next_id = max(next_id, local_id + 1)
             navm_fid_map[fo4_navm_fid] = own_hi | local_id
 
@@ -637,7 +639,7 @@ def add_interior_navmeshes(
             navm_fid_map,
             sf_cell_fid,
             fcell["refr_pos_m"],
-            cell_door_refs.get(sf_cell_fid, []),
+            sorted(cell_door_refs.get(sf_cell_fid, []), key=lambda item: item[0]),
             door_match_tol_m=door_match_tol_m,
         )
 
@@ -678,7 +680,8 @@ def add_interior_navmeshes(
         total_items = _count_tree_items(plugin.items)
         plugin.set_hedr(total_items, next_id)
         vmad_patch.write_output(esm_path, plugin.serialize())
-        vmad_patch.write_output(fids_path, (json.dumps(ids, indent=1) + "\n").encode("utf-8"))
+        ordered_ids = dict(sorted(ids.items(), key=lambda kv: (int(kv[1]), kv[0])))
+        vmad_patch.write_output(fids_path, (json.dumps(ordered_ids, indent=1) + "\n").encode("utf-8"))
 
     return {
         "plugin": plugin_name,

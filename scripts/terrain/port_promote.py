@@ -290,7 +290,7 @@ def promote(refs, placed, containers_table, items_table, names=None, starfield_e
 
         def _item_meta(norm_fk: str, meta: dict):
             raw_edid = str(meta.get("edid") or norm_fk.split(":", 1)[0])
-            tbl_entry, _ = make_cluster.table_entry(items_table or {}, raw_edid)
+            tbl_entry, tbl_how = make_cluster.table_entry(items_table or {}, raw_edid)
             tbl_entry = tbl_entry or {}
             disp_name, _ = make_cluster.display_name(
                 tbl_entry.get("name"),
@@ -301,8 +301,12 @@ def promote(refs, placed, containers_table, items_table, names=None, starfield_e
             )
             if not disp_name:
                 disp_name = meta.get("full") or make_cluster.humanize(raw_edid) or "Item"
-            val = tbl_entry.get("value") if "value" in tbl_entry else meta.get("value")
-            wt = tbl_entry.get("weight") if "weight" in tbl_entry else meta.get("weight")
+            val = tbl_entry.get("value") if (tbl_how != "default" and "value" in tbl_entry) else meta.get("value")
+            if val is None:
+                val = tbl_entry.get("value")
+            wt = tbl_entry.get("weight") if (tbl_how != "default" and "weight" in tbl_entry) else meta.get("weight")
+            if wt is None:
+                wt = tbl_entry.get("weight")
             return disp_name, int(val if val is not None else 5), float(wt if wt is not None else 0.5)
 
         loot_items, loot_rep = fo4loot.resolve_containers_fo4_loot(

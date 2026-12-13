@@ -76,8 +76,10 @@ def _short(d, p):
 
 
 def parse(data: bytes) -> NifFile:
-    if not data.startswith(b"Gamebryo File Format"):
+    if not isinstance(data, (bytes, bytearray, memoryview)) or not bytes(data[:20]).startswith(b"Gamebryo File Format"):
         raise NifError("not a NIF")
+    if isinstance(data, memoryview):
+        data = bytes(data)
     nl = data.index(b"\n")
     if data[:nl + 1] != MAGIC:
         raise NifError(f"unsupported header line {data[:nl]!r}")

@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -550,6 +551,196 @@ class D5ScolMissingMeshAndFallbackTests(unittest.TestCase):
             self.assertIn("STAT:FO4Port_cm0000e3e8", fids)
             self.assertIn("REFR:FO4Port_DLC01Lair01:008B01:DLCRobot.esm", fids)
             self.assertIn("REFR:FO4Port_DLC01FortHagenSatelliteArray01:0044F0:DLCRobot.esm", fids)
+
+    @staticmethod
+    def _synthetic_esm(scol_defs) -> bytes:
+        """Build a minimal TES4 + top-level SCOL GRUP ESM from (fid, edid, modl, obnd, has_onam) tuples."""
+        def sub(sig: bytes, payload: bytes) -> bytes:
+            return sig + struct.pack("<H", len(payload)) + payload
+
+        def rec(sig: bytes, fid: int, payload: bytes) -> bytes:
+            return struct.pack("<4sIIIII", sig, len(payload), 0, fid, 0, 0) + payload
+
+        tes4 = rec(b"TES4", 0, sub(b"HEDR", struct.pack("<fII", 1.0, len(scol_defs), 0x800)))
+        body = bytearray()
+        for fid, edid, modl, obnd, has_onam in scol_defs:
+            p = bytearray()
+            p += sub(b"EDID", edid.encode("ascii") + b"\x00")
+            if obnd is not None:
+                p += sub(b"OBND", struct.pack("<6h", *obnd))
+            if modl:
+                p += sub(b"MODL", modl.encode("ascii") + b"\x00")
+            if has_onam:
+                p += sub(b"ONAM", struct.pack("<I", 0x00000123))
+            body += rec(b"SCOL", fid, bytes(p))
+        grup = struct.pack("<4sI4sIII", b"GRUP", 24 + len(body), b"SCOL", 0, 0, 0) + bytes(body)
+        return tes4 + grup
+
+    def test_nif_parse_none_raises_nif_error_not_attribute_error(self):
+        with self.assertRaises(nif.NifError):
+            nif.parse(None)  # type: ignore[arg-type]
+        with self.assertRaises(nif.NifError):
+            nif.parse(b"")
+
+    def test_scol_clone_fallbacks_resolve_unbaked_zero_onam_clones_and_refuse_ambiguous_or_empty(self):
+        """Regression test for unbaked 0-ONAM SCOL clones: resolves unique non-zero OBND + '_<ParentEDID>' matches
+        across base + DLC ESMs while refusing zero-OBND placeholders, ambiguous parents, and populated records."""
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp) / "Data"
+            data.mkdir()
+            (data / "Fallout4.esm").write_bytes(self._synthetic_esm([
+                (0x000100, "StandLight01", "SCOL\\Fallout4.esm\\CM00000100.NIF", (-10, -20, -90, 50, 35, 25), True),
+                (0x000101, "DupProp", "SCOL\\Fallout4.esm\\CM00000101.NIF", (1, 2, 3, 4, 5, 6), True),
+                (0x000102, "DupProp", "SCOL\\Fallout4.esm\\CM00000102.NIF", (1, 2, 3, 4, 5, 6), True),
+            ]))
+            (data / "DLCRobot.esm").write_bytes(self._synthetic_esm([
+                (0x01000200, "LairLifter01", "SCOL\\DLCRobot.esm\\CM00000200.NIF", (-190, -60, -95, 115, 60, 80), True),
+                # Unbaked clone referencing base ESM parent
+                (0x01000301, "Scrappable_StandLight01", "SCOL\\DLCRobot.esm\\CM00000301.NIF", (-10, -20, -90, 50, 35, 25), False),
+                # Unbaked clone referencing same-DLC parent
+                (0x01000302, "Scrappable_LairLifter01", "SCOL\\DLCRobot.esm\\CM00000302.NIF", (-190, -60, -95, 115, 60, 80), False),
+                # Truly empty placeholder (zero OBND) -> must NEVER be guessed
+                (0x01000303, "Scrappable_Empty", "SCOL\\DLCRobot.esm\\CM00000303.NIF", (0, 0, 0, 0, 0, 0), False),
+                # Ambiguous 2-parent match -> must NEVER be guessed
+                (0x01000304, "Scrappable_DupProp", "SCOL\\DLCRobot.esm\\CM00000304.NIF", (1, 2, 3, 4, 5, 6), False),
+                # Populated record (has_onam=True) whose mesh is missing -> NOT an unbaked clone
+                (0x01000305, "Scrappable_StandLight01", "SCOL\\DLCRobot.esm\\CM00000305.NIF", (-10, -20, -90, 50, 35, 25), True),
+            ]))
+            (data / "DLCUltraHighResolution.esm").write_bytes(b"TES4uhr")
+            (data / "Fallout4 - Meshes.ba2").write_bytes(general_archive({
+                "meshes/scol/fallout4.esm/cm00000100.nif": b"light-nif",
+                "meshes/scol/fallout4.esm/cm00000101.nif": b"dup-a",
+                "meshes/scol/fallout4.esm/cm00000102.nif": b"dup-b",
+            }))
+            (data / "DLCRobot - Main.ba2").write_bytes(general_archive({
+                "meshes/scol/dlcrobot.esm/cm00000200.nif": b"lifter-nif",
+            }))
+
+            esms = pipeline.discover_esm_paths(str(data), [str(data)], dlc_plugins="DLCRobot.esm")
+            self.assertEqual([Path(p).name for p in esms], ["Fallout4.esm", "DLCRobot.esm"])
+
+            src = pipeline.Fo4Archives(str(data), [str(data)], dlc_plugins="DLCRobot.esm")
+            self.assertTrue(src.has_mesh("meshes\\SCOL\\DLCRobot.esm\\CM00000200.NIF"))
+            self.assertFalse(src.has_mesh("meshes\\SCOL\\DLCRobot.esm\\CM00000301.NIF"))
+
+            refs = [
+                {"type": "StaticCollection", "base_formkey": "000301:DLCRobot.esm", "model": "SCOL\\DLCRobot.esm\\CM00000301.NIF"},
+                {"type": "StaticCollection", "base_formkey": "000302:DLCRobot.esm", "model": "SCOL\\DLCRobot.esm\\CM00000302.NIF"},
+                {"type": "StaticCollection", "base_formkey": "000303:DLCRobot.esm", "model": "SCOL\\DLCRobot.esm\\CM00000303.NIF"},
+                {"type": "StaticCollection", "base_formkey": "000304:DLCRobot.esm", "model": "SCOL\\DLCRobot.esm\\CM00000304.NIF"},
+                {"type": "StaticCollection", "base_formkey": "000305:DLCRobot.esm", "model": "SCOL\\DLCRobot.esm\\CM00000305.NIF"},
+            ]
+            # Default OFF (D-RULE-11): refuses/skips 0-ONAM parent-mesh clone fallback unless explicitly opted in
+            self.assertEqual(pipeline.scol_clone_fallbacks(refs, esms, has_mesh_fn=src.has_mesh), {})
+            self.assertEqual(
+                pipeline.scol_clone_fallbacks(refs, esms, has_mesh_fn=src.has_mesh, allow_clone_fallback=False),
+                {},
+            )
+            self.assertIsNone(src.mesh("meshes\\SCOL\\DLCRobot.esm\\CM00000301.NIF"))
+            self.assertIsNone(src.mesh("meshes\\SCOL\\DLCRobot.esm\\CM00000302.NIF"))
+
+            # Explicit opt-in ON: resolves unambiguous 0-ONAM clones while still refusing zero-OBND/ambiguous/populated
+            clone_fb = pipeline.scol_clone_fallbacks(refs, esms, has_mesh_fn=src.has_mesh, allow_clone_fallback=True)
+            self.assertEqual(
+                clone_fb,
+                {
+                    "meshes/scol/dlcrobot.esm/cm00000301.nif": "meshes/scol/fallout4.esm/cm00000100.nif",
+                    "meshes/scol/dlcrobot.esm/cm00000302.nif": "meshes/scol/dlcrobot.esm/cm00000200.nif",
+                },
+            )
+            src.register_mesh_fallbacks(clone_fb)
+            self.assertEqual(src.mesh("meshes\\SCOL\\DLCRobot.esm\\CM00000301.NIF"), b"light-nif")
+            self.assertEqual(src.mesh("meshes\\SCOL\\DLCRobot.esm\\CM00000302.NIF"), b"lifter-nif")
+            self.assertIsNone(src.mesh("meshes\\SCOL\\DLCRobot.esm\\CM00000303.NIF"))
+            self.assertIsNone(src.mesh("meshes\\SCOL\\DLCRobot.esm\\CM00000304.NIF"))
+            self.assertIsNone(src.mesh("meshes\\SCOL\\DLCRobot.esm\\CM00000305.NIF"))
+
+    def test_convert_batch_cli_scol_clone_fallback_is_opt_in(self):
+        """Verify scripts/convert_batch.py gates 0-ONAM SCOL clone fallback behind --allow-scol-clone-fallback."""
+        import convert_batch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = root / "Data"
+            data.mkdir()
+            (data / "Fallout4.esm").write_bytes(self._synthetic_esm([
+                (0x000100, "StandLight01", "SCOL\\Fallout4.esm\\CM00000100.NIF", (-10, -20, -90, 50, 35, 25), True),
+            ]))
+            (data / "DLCRobot.esm").write_bytes(self._synthetic_esm([
+                (0x01000301, "Scrappable_StandLight01", "SCOL\\DLCRobot.esm\\CM00000301.NIF", (-10, -20, -90, 50, 35, 25), False),
+            ]))
+            (data / "Fallout4 - Meshes.ba2").write_bytes(general_archive({
+                "meshes/scol/fallout4.esm/cm00000100.nif": b"light-nif",
+            }))
+            (data / "DLCRobot - Main.ba2").write_bytes(general_archive({
+                "meshes/scol/dlcrobot.esm/cm00000200.nif": b"lifter-nif",
+            }))
+            cell_json = root / "cell.json"
+            cell_json.write_text(json.dumps({
+                "cell": "TestScolCell",
+                "refs": [
+                    {"type": "StaticCollection", "base_formkey": "000301:DLCRobot.esm", "model": "SCOL\\DLCRobot.esm\\CM00000301.NIF"},
+                ],
+            }), encoding="utf-8")
+            tpl = root / "tpl.nif"
+            tpl.write_bytes(b"tpl")
+            cres = root / "cres.zip"
+            cres.write_bytes(b"")
+            texconv = root / "texconv.exe"
+            texconv.write_bytes(b"")
+
+            seen = {}
+
+            def run_with_flag(enable_flag: bool):
+                seen.clear()
+                staging = root / ("stg_on" if enable_flag else "stg_off")
+                argv = [
+                    "--fo4-data", str(data),
+                    "--extra-data", str(data),
+                    "--dlc-plugins", "DLCRobot.esm",
+                    "--staging", str(staging),
+                    "--content-resources", str(cres),
+                    "--texconv", str(texconv),
+                    "--collision-template", str(tpl),
+                    "--cell-json", str(cell_json),
+                    "--limit", "0",
+                ]
+                if enable_flag:
+                    argv.append("--allow-scol-clone-fallback")
+                orig_cls = pipeline.Fo4Archives
+                created = []
+
+                def make_arch(*args, **kwargs):
+                    inst = orig_cls(*args, **kwargs)
+                    created.append(inst)
+                    return inst
+
+                with patch.object(convert_batch.pipeline, "Fo4Archives", side_effect=make_arch), \
+                     patch.object(convert_batch.convert_static, "collision_template_from_nif", return_value=object()):
+                    convert_batch.main(argv)
+                return dict(created[0].mesh_fallbacks)
+
+            self.assertEqual(run_with_flag(False), {})
+            self.assertEqual(
+                run_with_flag(True),
+                {"meshes/scol/dlcrobot.esm/cm00000301.nif": "meshes/scol/fallout4.esm/cm00000100.nif"},
+            )
+
+    def test_select_dlc_cells_only_cells_filter(self):
+        census = {
+            "cells": [
+                {"editor_id": "DLC01Lair01", "formkey": "0008A3:DLCRobot.esm", "plugins": ["DLCRobot.esm"],
+                 "reach": "worldspace", "entered_from": ["Commonwealth"], "refs": 100, "test_name": False},
+                {"editor_id": "DLC03Acadia", "formkey": "004643:DLCCoast.esm", "plugins": ["DLCCoast.esm"],
+                 "reach": "worldspace", "entered_from": ["DLC03FarHarbor"], "refs": 100, "test_name": False},
+                {"editor_id": "DLC06VaultWorkshop", "formkey": "000F31:DLCworkshop03.esm", "plugins": ["DLCworkshop03.esm"],
+                 "reach": "worldspace", "entered_from": ["Commonwealth"], "refs": 100, "test_name": False},
+            ]
+        }
+        sel = interior_dlc.select_dlc_cells(census, only_cells=["DLC01Lair01", "DLC06VaultWorkshop"])
+        self.assertEqual([c["editor_id"] for c in sel["selected_cells"]], ["DLC01Lair01", "DLC06VaultWorkshop"])
+        self.assertEqual([c["editor_id"] for c in sel["excluded_cells"]], ["DLC03Acadia"])
+        self.assertIn("outside --cells selection", sel["excluded_cells"][0]["reason"])
 
 
 class D4DlcInteriorsDriverTests(unittest.TestCase):

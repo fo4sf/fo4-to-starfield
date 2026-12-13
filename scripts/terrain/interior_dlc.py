@@ -107,10 +107,11 @@ def collect_owned_cells(owned_stages: Sequence[str]) -> Dict[str, str]:
     return owned
 
 
-def select_dlc_cells(census: dict, owned_stages: Sequence[str] = ()) -> dict:
+def select_dlc_cells(census: dict, owned_stages: Sequence[str] = (), only_cells: Sequence[str] = ()) -> dict:
     """Partition load-door-reachable non-test DLC-touched cells into `selected` (net-new DLC cells) and `excluded`
-    (cells already owned by FO4Port / Fallout4.esm)."""
+    (cells already owned by FO4Port / Fallout4.esm, or outside optional `only_cells`)."""
     owned_map = collect_owned_cells(owned_stages)
+    wanted = {c.strip().casefold() for c in (only_cells or ()) if c and c.strip()}
     dlc_reachable = []
     for row in census.get("cells") or []:
         if row.get("reach") not in ("worldspace", "behind_interior"):
@@ -135,6 +136,8 @@ def select_dlc_cells(census: dict, owned_stages: Sequence[str] = ()) -> dict:
             reasons.append(f"owned by FO4Port stage ({owned_map[edid.casefold()]})")
         if owner_plugin.lower() == "fallout4.esm":
             reasons.append("base Fallout4.esm cell overridden by DLC")
+        if wanted and edid.casefold() not in wanted:
+            reasons.append("outside --cells selection")
         if reasons:
             excluded.append({
                 "editor_id": edid,
@@ -217,6 +220,7 @@ def build_dlc_interiors(
     pluginspike_dll: str,
     starfield_dir: str,
     owned_stages: Sequence[str] = (),
+    only_cells: Sequence[str] = (),
     plugin_name: str = DEFAULT_PLUGIN,
     prefix: str = DEFAULT_PREFIX,
     root_location_parent: str = DEFAULT_ROOT_PARENT,
@@ -246,7 +250,7 @@ def build_dlc_interiors(
         raise ValueError("--staging is required unless --no-pack is set")
 
     census = _load_json(census_path)
-    selection = select_dlc_cells(census, owned_stages=owned_stages)
+    selection = select_dlc_cells(census, owned_stages=owned_stages, only_cells=only_cells)
     selected_cells = selection["selected_cells"]
     excluded_cells = selection["excluded_cells"]
     if not selected_cells:
@@ -476,6 +480,8 @@ def add_cli_arguments(ap: argparse.ArgumentParser) -> None:
                     help="converted/rewritten manifest JSON (repeatable; merged in order)")
     ap.add_argument("--owned-stage", action="append", default=[],
                     help="existing FO4Port stage (e.g. interiors_b10) whose cells must be excluded (repeatable)")
+    ap.add_argument("--cells", action="append", default=[],
+                    help="optional comma-separated or repeatable cell EditorID filter (e.g. reachable-only subset)")
     ap.add_argument("--out", required=True, help="new output stage directory outside Git worktrees and game folders")
     ap.add_argument("--pluginspike", required=True, help="path to built PluginSpike.dll")
     ap.add_argument("--starfield", required=True, help="Starfield game root")
@@ -494,6 +500,7 @@ def add_cli_arguments(ap: argparse.ArgumentParser) -> None:
 
 
 def run_from_namespace(a: argparse.Namespace) -> int:
+    only_cells = [c.strip() for raw in (getattr(a, "cells", None) or ()) for c in raw.split(",") if c.strip()]
     try:
         res = build_dlc_interiors(
             census_path=a.census,
@@ -503,6 +510,7 @@ def run_from_namespace(a: argparse.Namespace) -> int:
             pluginspike_dll=a.pluginspike,
             starfield_dir=a.starfield,
             owned_stages=a.owned_stage,
+            only_cells=only_cells,
             plugin_name=a.plugin_name,
             prefix=a.prefix,
             root_location_parent=a.root_location_parent,

@@ -101,14 +101,21 @@ public static class InteractiveFidelityPass
     {
         if (!manifestRoot.TryGetProperty("keys", out var keysProp) || keysProp.ValueKind != JsonValueKind.Array)
             return;
-        foreach (var k in keysProp.EnumerateArray())
+        var sortedKeys = keysProp.EnumerateArray()
+            .Select(k =>
+            {
+                var src = k.GetProperty("src").GetString() ?? throw new InvalidDataException("manifest keys entry missing src");
+                return (Element: k, Src: src, Norm: NormalizeSourceKey(src));
+            })
+            .OrderBy(x => x.Norm, StringComparer.Ordinal)
+            .ToList();
+        foreach (var (k, src, norm) in sortedKeys)
         {
-            var src = k.GetProperty("src").GetString() ?? throw new InvalidDataException("manifest keys entry missing src");
             if (!FormKey.TryFactory(src, out var srcFk) || srcFk.IsNull)
                 throw new InvalidDataException($"manifest keys entry has invalid FormKey: {src}");
             var edid = k.GetProperty("edid").GetString() ?? throw new InvalidDataException($"manifest key {src} missing edid");
             var model = k.TryGetProperty("model", out var mp) && mp.ValueKind == JsonValueKind.String ? mp.GetString() : null;
-            var fk = id("KEYM:" + NormalizeSourceKey(src));
+            var fk = id("KEYM:" + norm);
             var rec = new Key(fk, release) { EditorID = edid, Name = "Key" };
             if (!string.IsNullOrEmpty(model))
                 rec.Model = new Model { File = model };
@@ -182,7 +189,7 @@ public static class InteractiveFidelityPass
                         if (t.FormKey.ModKey == portRef.ModKey)
                             refPlaced.TryAdd(t.FormKey.ID, (t, false));
                 }
-                foreach (var (identity, localId) in refMap)
+                foreach (var (identity, localId) in refMap.OrderBy(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal))
                 {
                     if (identity.StartsWith("REFR:", StringComparison.Ordinal))
                     {
@@ -389,7 +396,7 @@ public static class InteractiveFidelityPass
         // Validate and collect KEYM mappings from ids + mod.Keys + externalKeys.
         var keyMap = new Dictionary<string, FormKey>(externalKeys, StringComparer.OrdinalIgnoreCase);
         var activeModKeys = mod.Keys.Where(k => (k.MajorRecordFlagsRaw & 0x20) == 0).ToDictionary(k => k.FormKey.ID, k => k.FormKey);
-        foreach (var (identity, kid) in ids)
+        foreach (var (identity, kid) in ids.OrderBy(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal))
         {
             if (!identity.StartsWith("KEYM:", StringComparison.Ordinal)) continue;
             var rawKey = identity.Substring(5);
@@ -814,7 +821,7 @@ public static class InteractiveFidelityPass
             .Where(x => x.obj.TeleportDestination != null && !x.obj.TeleportDestination.Door.IsNull)
             .ToDictionary(x => x.obj.FormKey, x => x.obj.TeleportDestination!.Door.FormKey);
         int pairs = 0, oneWay = 0;
-        foreach (var (a, b) in allLinked)
+        foreach (var (a, b) in allLinked.OrderBy(kv => kv.Key.ID))
         {
             if (allLinked.TryGetValue(b, out var back) && back == a)
             {
