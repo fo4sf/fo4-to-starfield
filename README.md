@@ -16,7 +16,7 @@ set of in-game screenshots: they show Bethesda-owned visuals and are excluded fr
 [What comes next](#what-comes-after-this-stage) · [Pictures](#see-the-work) · [How it works](#how-it-works) ·
 [Roadmap](docs/ROADMAP.md) · [Journal](docs/JOURNAL.md) · [Docs index](docs/README.md)
 
-**Where it stands (10 Dec 2026):** the Commonwealth exterior, 16 interiors, a new game from Vault 111 and a cut-down
+**Where it stands (14 Dec 2026):** the Commonwealth exterior, 16 interiors, a new game from Vault 111 and a cut-down
 first mission have run in Starfield on the owner's test PC (seen in game, first in October 2026). On 22 Nov a new game
 ran through the vault, the lift and Concord to a completed short first mission with no crash, and that build is on main
 ([#849](https://github.com/fo4sf/fo4-to-starfield/pull/849), [#850](https://github.com/fo4sf/fo4-to-starfield/pull/850)).
@@ -24,7 +24,13 @@ On 5 Dec the owner set the order of work: finish the Pip-Boy, then the Vault 111
 the Concord mission, then weapons, mission testing and the core. Since late November most work is in draft pull requests
 or in local test builds on the game PC that are not yet in this repository: an exit lift that lands every time (seen in
 game, 2 Dec) and a Pip-Boy on the wrist at Fallout 4's size with a moving arm (seen in game, 6 Dec), whose glass is still
-too grey. Nothing has been merged to main since 26 Nov.
+too grey. No playable build has merged since 26 Nov. Main has since taken this page
+([#877](https://github.com/fo4sf/fo4-to-starfield/pull/877)), a public scrub plus a leak guard
+([#878](https://github.com/fo4sf/fo4-to-starfield/pull/878): `scripts/guard.py` now fails the tree on raw
+addresses, module offsets and decomp-tool names; **offline tests only**) and a Pip-Boy plugin change that
+keeps Address Library ids and drops the raw-address checks
+([#879](https://github.com/fo4sf/fo4-to-starfield/pull/879), **offline tests only**; the in-game load check
+is still to come).
 
 Every status on this page carries one of three labels: **seen in game** (on the owner's test PC, with the date),
 **offline tests only** (code and tests, nothing run in the game yet) or **not started**. Dates are UTC.
@@ -53,9 +59,11 @@ Newest first.
   the arm still drops. Local test build, not yet in this repository.
 - **3 and 5 Dec 2026: port first, and a new order of work (the owner).** A system is now moved over from Fallout 4 as it
   is and then wired to what Starfield has, one system per test. The order: the Pip-Boy, the Vault 111 exit, power armor
-  leading into the Concord mission, weapons, mission testing, then the core. A first power armor port test is built
-  (**offline tests only**) and waits its turn. Gemini runs studies whose reports stay private; Grok checks code offline
-  and posts on [#32](https://github.com/fo4sf/fo4-to-starfield/issues/32).
+  leading into the Concord mission, weapons, mission testing, then the core. A first power armor port of Fallout 4's
+  own suit is not in this repository. What is on main is the 11 Nov script that puts a stand-in suit on from a chair.
+  The player bundle includes that plugin but leaves out the test room and the placed frame, and the climb-in stages
+  stay off unless the test switch is on. Gemini runs studies whose reports stay private; Grok checks code
+  offline and posts on [#32](https://github.com/fo4sf/fo4-to-starfield/issues/32).
 - **29 Nov to 3 Dec 2026: the Vault 111 lift lands every time.** The exit lock after a reload was traced to the marker
   the lift sends the player to; a marker that nothing else holds lands 3 of 3
   ([#875](https://github.com/fo4sf/fo4-to-starfield/pull/875), draft). A later build brings the surface cog
@@ -211,12 +219,12 @@ In the table below, "settlements" are Fallout 4's and "C.A.M.P.s" are Fallout 76
 | Track | What exists today | Where it was seen |
 |---|---|---|
 | **Launcher** | Finds both games, fixes the load order (keeping any valid order), starts the game (with a crash recorder when that setting is on); recovers an interrupted install; warns when script logging is off. Our native plugins keep their files beside the saves, out of the game folder | Recovery and load order: offline tests only (10 and 11 Nov). Native plugins' folder: seen in game, 11 Nov |
-| **Pip-Boy** | Our own menu with Fallout 4's five tabs; filled so far: stats with the game's clock, the inventory, a world page, and a quest page with the mission's name read from the game. Since 12 Nov the quest page also shows the mission's current stage, read live, and shows the new stage after it changes ([#749](https://github.com/fo4sf/fo4-to-starfield/pull/749), merged). Keys and the mouse move through it; Tab, Esc, F10 and its CLOSE button close it. Decided: it sits on the wrist, as in Fallout 4; the flat menu is the base and fallback. A first test for a screen on an object in the world is on main ([#717](https://github.com/fo4sf/fo4-to-starfield/pull/717)) | Flat menu: seen in game, 11 Nov; quest stage: seen in game, 12 Nov. Wrist: seen in game, 5 and 6 Dec (local test build, not yet in this repository; see "What is new") |
+| **Pip-Boy** | Our own menu with Fallout 4's five tabs; filled so far: stats with the game's clock, the inventory, a world page, and a quest page with the mission's name read from the game. Since 12 Nov the quest page can show the mission's current stage when its settings name where that stage is kept, and it shows the new stage after it changes ([#749](https://github.com/fo4sf/fo4-to-starfield/pull/749), merged). The settings file that ships does not name it, so the stage stays a question mark. The 12 Nov read used a line that is not in that file. Keys and the mouse move through it; Tab, Esc, F10 and its CLOSE button close it. Decided: it sits on the wrist, as in Fallout 4; the flat menu is the base and fallback. A first test for a screen on an object in the world is on main ([#717](https://github.com/fo4sf/fo4-to-starfield/pull/717)) | Flat menu: seen in game, 11 Nov; quest stage: seen in game, 12 Nov, only with that extra line. Wrist: seen in game, 5 and 6 Dec (local test build, not yet in this repository; see "What is new") |
 | **Map** | Commonwealth markers on the map (31 Oct). A storage test for the terrain core (our converted exterior) crashed 32 s after travel to Red Rocket, only with the test's add-on plugin installed (the same trip without it is fine); fix in progress | Seen in game, 31 Oct; crash seen 10 Nov |
-| **Radiation base** | A "Rads" value: a spell raises it, it lowers current health, and RadAway lowers it through a script of ours; mutations and more will hang from it. Lowering the maximum health is not shown yet | Seen in game, 11 Nov |
+| **Radiation base** | Not only the 11 Nov probe. A radiation plugin on main writes two rules. The default lowers maximum health, 10 percent of base health per 100 rads. The other applies sickness penalties to Endurance, Agility and Strength. Optional mutations are written and stay off unless their switch is on. It is not in the player bundle; it is one of the experimental-core plugins. The live loop runs with the test switch off. The numbered stages run only while the test switch is on. The 11 Nov session is the earlier probe (a spell, current health, and a scripted RadAway). This core has not been run in the game from this checkout | Offline tests only for the core. Not in the player bundle. The 11 Nov probe: seen in game |
 | **Power armor** | Entered by a script of ours: a stand-in suit goes on and comes off, and our "in power armor" value follows. Starfield's own entry call refused our chair or crashed | Seen in game, 11 Nov |
-| **Player creation** | A survey of Starfield's character-creation functions | Not started |
-| **Settlements and C.A.M.P.s** | A kit stands a workbench that works as a workshop, and Starfield's outpost beacon as a C.A.M.P.; 34 Fallout 4 pieces are in the build menu with our own pictures, and two were built | Seen in game, 11 and 12 Nov |
+| **Player creation** | Not only a survey. A progression plugin on main writes a creation sheet (S.P.E.C.I.A.L., tag skills, one background, traits). It is not in the player bundle; it is one of the experimental-core plugins. Stage 15 opens that sheet with the test switch off. The harness stages run only while the test switch is on. The S.P.E.C.I.A.L. box seen on 19 Nov is the new-game script, not this plugin | Offline tests only. Not in the player bundle |
+| **Settlements and C.A.M.P.s** | Not only the 11 and 12 Nov kits. A workshop plugin on main is in the player bundle. Dropping its kits is not behind the test switch: one stands a settlement workbench, one stands Starfield's outpost beacon, one packs that beacon back up, and one scraps junk. The quest does not hand those kits out unless the test switch is on. The numbered stages run only while that switch is on. The 11 Nov session is the earlier probe (three kit items; save and reload were not tried). The 34 build-menu pieces are a separate kit, not this plugin and not in the player bundle. This core has not been run in the game from this checkout | Offline tests only for the core. In the player bundle. The 11 and 12 Nov kits and two built pieces: seen in game |
 | **Our own planet** | A planet of ours, loaded from our records. Some always-loaded objects (persistent references) still land in the wrong world | Seen in game, 29 Oct (partial) |
 | **Vault 111's exit** | A script of ours plays animations on one of Starfield's own animated objects and hears each clip end. A converted Fallout 4 control panel plays its clips from a script of ours: its lid's parts are seen moving on the first call and its button pressing and returning; the glass itself and the motions in progress are not seen yet, and the scene's four console stages in a row are not built ([#747](https://github.com/fo4sf/fo4-to-starfield/pull/747)). A script of ours puts the player into four of Starfield's own play-once furnitures and receives the enter, sit, exit and get-up events. None of the four ends by itself; a second activation from the script ends it. No pose specific to a furniture was seen ([#748](https://github.com/fo4sf/fo4-to-starfield/pull/748)) | Starfield's object: seen in game, 12 Nov. Converted panel: seen in game, 12 Nov (button, and the lid's parts on the first call); not working end to end yet. Furnitures: seen in game, 12 Nov. The lift exit that lands every time: seen in game, 2 Dec (local test build, not yet in this repository; see "What is new") |
 
@@ -228,14 +236,15 @@ Being studied: a "standalone" install, where the launcher keeps a separate, stri
 conversion runs like its own game. The launcher can already make a separate FO4SF game folder beside the player's
 Starfield (on main since 1 Nov, **offline tests only**); the stripped-down, standalone form is not built.
 
-Tools for the next test kits, all drafts with **offline tests only**: an offline check that refuses a test plugin with
+Tools for the next test kits, **offline tests only**. Still drafts: an offline check that refuses a test plugin with
 known load problems before it goes to the PC, wired into one test kit so far
-([#712](https://github.com/fo4sf/fo4-to-starfield/pull/712)); one shared writer that copies real Starfield records
-instead of writing them from nothing ([#715](https://github.com/fo4sf/fo4-to-starfield/pull/715)); and a count of how
+([#712](https://github.com/fo4sf/fo4-to-starfield/pull/712)), and one shared writer that copies real Starfield records
+instead of writing them from nothing ([#715](https://github.com/fo4sf/fo4-to-starfield/pull/715)). The count of how
 many of Fallout 4's own scripts compile against Starfield's
-([#710](https://github.com/fo4sf/fo4-to-starfield/pull/710)). Its first run on the test PC found two faults in the
-tool. A corrected run of the same sample of 301 scripts compiled 139 of 201 logic scripts and 97 of 100 scene and
-topic scripts unchanged (10 Nov; one sample, and compiling is not the same as working in the game).
+([#710](https://github.com/fo4sf/fo4-to-starfield/pull/710)) has been on main since 21 Nov: the tool and its tests,
+not a new compile. Its first run on the test PC found two faults in the tool. A corrected run of the same sample of
+301 scripts, a helper script on the test PC and not that reviewed tool, compiled 139 of 201 logic scripts and 97 of
+100 scene and topic scripts unchanged (10 Nov; one sample, and compiling is not the same as working in the game).
 
 ## What already works
 
@@ -315,7 +324,7 @@ data. Method: [docs/PLAN.md](docs/PLAN.md); risks and the experiments that answe
 | **Read** | Fallout 4's plugins, archives, meshes, materials, collision, terrain and navmesh, from the player's install | `src/fo4sf/` |
 | **Convert** | meshes, materials, Havok collision, terrain, navmeshes, and doors re-rigged with their own clips | `src/fo4sf/`, `scripts/terrain/`, `scripts/slice/` |
 | **Write records** | the Starfield plugins: terrain core, interiors, map markers, mission, new game, probes (built with Mutagen in .NET) | `dotnet/` |
-| **Script and hook** | Papyrus scripts for doors, the mission and probes; SFSE plugins for the border, the Pip-Boy menu and the combined core | `scripts/`, `sfse/` |
+| **Script and hook** | Papyrus scripts for doors, the mission and probes; five SFSE plugins (the border, the Pip-Boy menu, combat hotkeys, the script bridge, the save-side probe). The combined-core simulation is portable C++, not a plugin | `scripts/`, `sfse/` |
 | **Stage, deploy, roll back** | every build is staged with pinned hashes and installed or removed as a unit on the test PC | `scripts/deploy_starfield.py`, `scripts/testing/` |
 | **Test in game** | a runner starts Starfield through SFSE, drives the console, reads the game's log and judges each test | `scripts/game/`, [test sheet](docs/owner/in-game-test-sheet.md) |
 | **Launch** | a desktop launcher: detects both games, fixes the load order, updates itself, recovers an interrupted install, starts the game | `src/fo4sf/launcher/`, `scripts/launcher.py` |
@@ -345,6 +354,7 @@ transition (the owner, 7 Nov). Other Fallout regions need their own work and tes
 
 - `FO4SFBorder`: the border off in our world.
 - `FO4SFPipboyMenu`: our Pip-Boy menu.
+- `FO4SFCombat`: VATS and ammo hotkeys into the combat script.
 - `FOCCPing`: scripts call our plugin.
 - `FOCCSidecar`: a probe that keeps data beside saves.
 
